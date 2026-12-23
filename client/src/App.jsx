@@ -137,9 +137,9 @@ function FormatRuleControls({
   const flatSelected = !isScramble || scrambleUseTeamSplit === false;
 
   return (
-    <div className="stack">
+    <div className="rule-controls">
       <div className="stack">
-        <strong>Handicap allowance</strong>
+        <h3>Handicap allowance</h3>
         <p className="muted">Set the percentage used for Playing Handicap on this round.</p>
         {isScramble && (
           <div className="pill-row">
@@ -186,7 +186,6 @@ function FormatRuleControls({
                   onChange={(e) => onAllowance(clampAllowanceValue(e.target.value))}
                   aria-label="Handicap allowance percent"
                 />
-                <span>%</span>
               </label>
               <button type="button" className="pm-btn" onClick={() => onAllowance(clampAllowanceValue(Number(allowance) + 1))} aria-label="Raise handicap allowance">
                 <IconPlus />
@@ -198,7 +197,7 @@ function FormatRuleControls({
 
       {showDrives && (
         <div className="stack">
-          <strong>Drives per player</strong>
+          <h3>Drives per player</h3>
           <p className="muted">Minimum drives each player must use. Off means no quota.</p>
           <div className="pill-row">
             {DRIVE_PRESETS.map((count) => (
@@ -487,7 +486,7 @@ function StartRoundPage() {
           onScrambleMode={(useSplit) => applyCreateRules({ scrambleUseTeamSplit: useSplit, allowance: useSplit ? 100 : allowance })}
         />
         {preview && (
-          <div className="preview">
+          <div className="stack preview">
             <h3>How this round will score</h3>
             <ul>
               {preview.preview.map((line) => <li key={line}>{line}</li>)}
