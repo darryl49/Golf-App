@@ -89,6 +89,21 @@ test('server-side blackout never leaks holes 16-18 on the leaderboard API', asyn
   });
 });
 
+test('course catalog search finds Minthis and the other Paphos courses', async () => {
+  await withServer(async ({ url }) => {
+    const all = await fetch(`${url}/api/courses`).then((r) => r.json());
+    const ids = all.courses.map((course) => course.id);
+    for (const id of ['secret-valley', 'elea-estate', 'aphrodite-hills', 'minthis']) {
+      assert.equal(ids.includes(id), true);
+    }
+    const minthis = await fetch(`${url}/api/courses?q=Minthis`).then((r) => r.json());
+    assert.equal(minthis.courses.length, 1);
+    assert.equal(minthis.courses[0].name, 'Minthis Golf Club (Minthis Hills)');
+    const hills = await fetch(`${url}/api/courses?q=Minthis%20Hills`).then((r) => r.json());
+    assert.equal(hills.courses[0].id, 'minthis');
+  });
+});
+
 test('handicap section recalculates from tee slope and format allowance', async () => {
   await withServer(async ({ db, url }) => {
     const event = createDemoTrip(db);

@@ -19,6 +19,23 @@ export function openDatabase(databasePath = resolveDatabasePath()) {
   return db;
 }
 
+function columnNames(db, table) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+}
+
+function ensureCourseColumns(db) {
+  const columns = columnNames(db, 'courses');
+  if (!columns.includes('aliases_json')) {
+    db.exec(`ALTER TABLE courses ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'`);
+  }
+  if (!columns.includes('par')) {
+    db.exec('ALTER TABLE courses ADD COLUMN par INTEGER');
+  }
+  if (!columns.includes('distance_unit')) {
+    db.exec('ALTER TABLE courses ADD COLUMN distance_unit TEXT');
+  }
+}
+
 function migrate(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS courses (
@@ -26,7 +43,10 @@ function migrate(db) {
       name TEXT NOT NULL,
       location TEXT,
       custom INTEGER NOT NULL DEFAULT 0,
-      tees_json TEXT NOT NULL
+      tees_json TEXT NOT NULL,
+      aliases_json TEXT NOT NULL DEFAULT '[]',
+      par INTEGER,
+      distance_unit TEXT
     );
 
     CREATE TABLE IF NOT EXISTS events (
@@ -103,20 +123,32 @@ function migrate(db) {
       format_json TEXT NOT NULL
     );
   `);
+  ensureCourseColumns(db);
 }
 
 function seedCourses(db) {
-  const insert = db.prepare(`
-    INSERT OR IGNORE INTO courses (id, name, location, custom, tees_json)
-    VALUES (@id, @name, @location, 0, @tees_json)
+  const upsert = db.prepare(`
+    INSERT INTO courses (id, name, location, custom, tees_json, aliases_json, par, distance_unit)
+    VALUES (@id, @name, @location, 0, @tees_json, @aliases_json, @par, @distance_unit)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      location = excluded.location,
+      tees_json = excluded.tees_json,
+      aliases_json = excluded.aliases_json,
+      par = excluded.par,
+      distance_unit = excluded.distance_unit
+    WHERE courses.custom = 0
   `);
   const tx = db.transaction(() => {
     for (const course of COURSES) {
-      insert.run({
+      upsert.run({
         id: course.id,
         name: course.name,
         location: course.location,
         tees_json: JSON.stringify(course.tees),
+        aliases_json: JSON.stringify(course.aliases || []),
+        par: course.par ?? course.tees[0]?.par ?? null,
+        distance_unit: course.distanceUnit || course.tees[0]?.unit || 'yards',
       });
     }
   });

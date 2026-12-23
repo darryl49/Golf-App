@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { COURSES } from './data/courses.js';
+import { COURSES, defaultTeeId, findTee } from './data/courses.js';
 import { createDemoTrip, DEMO_CODE, DEMO_PIN, ensureDemoTrip } from './demo.js';
 import {
   buildEventPayload,
@@ -50,8 +50,8 @@ export function createApp(db) {
     res.json({ ok: true, app: 'FOREmat', time: new Date().toISOString() });
   });
 
-  app.get('/api/courses', (_req, res) => {
-    res.json({ courses: listCourses(db) });
+  app.get('/api/courses', (req, res) => {
+    res.json({ courses: listCourses(db, req.query?.q || '') });
   });
 
   app.get('/api/formats/quick', (_req, res) => {
@@ -82,7 +82,8 @@ export function createApp(db) {
     const kind = req.body?.kind === 'trip' ? 'trip' : 'day';
     const pin = String(req.body?.pin || organiserPin());
     const courseId = req.body?.courseId || COURSES[0].id;
-    const teeId = req.body?.teeId || 'yellow';
+    const course = getCourse(db, courseId);
+    const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
     const format = req.body?.formatText ? parseFormat(req.body.formatText) : defaultFormat();
     const eventId = id('evt_');
     const roundId = id('rnd_');
@@ -306,8 +307,12 @@ export function createApp(db) {
     }
     if (req.body?.courseId || req.body?.teeId) {
       const round = getRound(db, roundId);
+      const courseId = req.body.courseId || round.course_id;
+      const course = getCourse(db, courseId);
+      const requestedTeeId = req.body.teeId || (req.body.courseId ? defaultTeeId(course) : round.tee_id);
+      const teeId = findTee(course, requestedTeeId)?.id || defaultTeeId(course);
       db.prepare('UPDATE rounds SET course_id = ?, tee_id = ? WHERE id = ?')
-        .run(req.body.courseId || round.course_id, req.body.teeId || round.tee_id, roundId);
+        .run(courseId, teeId, roundId);
     }
     if (req.body?.name) {
       db.prepare('UPDATE events SET name = ? WHERE id = ?').run(String(req.body.name), event.id);
@@ -411,6 +416,9 @@ export function createApp(db) {
     const count = db.prepare('SELECT COUNT(*) AS n FROM rounds WHERE event_id = ?').get(event.id).n;
     const format = req.body?.formatText ? parseFormat(req.body.formatText) : defaultFormat();
     const roundId = id('rnd_');
+    const courseId = req.body?.courseId || 'belfry-brabazon';
+    const course = getCourse(db, courseId);
+    const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
     db.prepare(`
       INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -419,8 +427,8 @@ export function createApp(db) {
       event.id,
       req.body?.name || `Round ${count + 1}`,
       count + 1,
-      req.body?.courseId || 'belfry-brabazon',
-      req.body?.teeId || 'yellow',
+      courseId,
+      teeId,
       JSON.stringify(format),
       format.sourceText,
     );
@@ -432,10 +440,18 @@ export function createApp(db) {
     const courseId = req.body?.id || id('crs_');
     const tees = req.body?.tees || [];
     db.prepare(`
-      INSERT INTO courses (id, name, location, custom, tees_json)
-      VALUES (?, ?, ?, 1, ?)
-      ON CONFLICT(id) DO UPDATE SET name = excluded.name, location = excluded.location, tees_json = excluded.tees_json, custom = 1
-    `).run(courseId, req.body?.name || 'Custom course', req.body?.location || '', JSON.stringify(tees));
+      INSERT INTO courses (id, name, location, custom, tees_json, aliases_json, par, distance_unit)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, location = excluded.location, tees_json = excluded.tees_json, aliases_json = excluded.aliases_json, par = excluded.par, distance_unit = excluded.distance_unit, custom = 1
+    `).run(
+      courseId,
+      req.body?.name || 'Custom course',
+      req.body?.location || '',
+      JSON.stringify(tees),
+      JSON.stringify(req.body?.aliases || []),
+      req.body?.par ?? tees[0]?.par ?? null,
+      req.body?.distanceUnit || tees[0]?.unit || 'yards',
+    );
     res.json({ course: getCourse(db, courseId) });
   });
 

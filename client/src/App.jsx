@@ -78,6 +78,64 @@ function OptionCard({ selected, title, desc, onClick }) {
   );
 }
 
+function courseMatchesQuery(course, query) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return true;
+  return [course?.name, course?.location, ...(course?.aliases || [])]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+    .includes(needle);
+}
+
+function defaultTeeId(course) {
+  const tees = course?.tees || [];
+  if (!tees.length) return 'yellow';
+  return (
+    tees.find((tee) => tee.id === 'yellow')
+    || tees.find((tee) => tee.id === 'yellow-men')
+    || tees.find((tee) => tee.colour === 'yellow' && tee.gender !== 'Women')
+    || tees[0]
+  ).id;
+}
+
+function CoursePicker({ courses, value, onChange, label = 'Course' }) {
+  const [query, setQuery] = useState('');
+  const filtered = courses.filter((course) => courseMatchesQuery(course, query));
+  const selectedVisible = filtered.some((course) => course.id === value);
+  const selectValue = selectedVisible ? value : (filtered[0]?.id || '');
+
+  const updateQuery = (nextQuery) => {
+    setQuery(nextQuery);
+    const nextFiltered = courses.filter((course) => courseMatchesQuery(course, nextQuery));
+    if (nextFiltered.length && !nextFiltered.some((course) => course.id === value)) {
+      onChange(nextFiltered[0].id);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <label className="field">Find a course
+        <input
+          value={query}
+          onChange={(e) => updateQuery(e.target.value)}
+          placeholder="Search Minthis, Paphos or a club name"
+        />
+      </label>
+      <label className="field">{label}
+        <select value={selectValue} onChange={(e) => onChange(e.target.value)} disabled={!filtered.length}>
+          {filtered.map((course) => (
+            <option key={course.id} value={course.id}>
+              {course.location ? `${course.name} · ${course.location}` : course.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!filtered.length && <p className="muted">No course matches that search.</p>}
+    </div>
+  );
+}
+
 function Landing() {
   const navigate = useNavigate();
   const { update } = useSession();
@@ -161,7 +219,7 @@ function StartRoundPage() {
         kind: create.kind,
         pin: create.pin || undefined,
         courseId: create.courseId,
-        teeId: 'yellow',
+        teeId: defaultTeeId(courses.find((course) => course.id === create.courseId)),
         formatText: chosen.text,
         rounds: create.kind === 'trip' ? 2 : 1,
       });
@@ -205,11 +263,11 @@ function StartRoundPage() {
         </label>
         <OptionCard selected={create.kind === 'day'} title="Society day" desc="One round." onClick={() => setCreate({ ...create, kind: 'day' })} />
         <OptionCard selected={create.kind === 'trip'} title="Golf trip" desc="More than one round." onClick={() => setCreate({ ...create, kind: 'trip' })} />
-        <label className="field">Course
-          <select value={create.courseId} onChange={(e) => setCreate({ ...create, courseId: e.target.value })}>
-            {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </label>
+        <CoursePicker
+          courses={courses}
+          value={create.courseId}
+          onChange={(courseId) => setCreate({ ...create, courseId })}
+        />
         <label className="field">Organiser PIN
           <input value={create.pin} onChange={(e) => setCreate({ ...create, pin: e.target.value })} placeholder="Optional 4 digits" />
         </label>
@@ -812,14 +870,17 @@ function OrganiserPage() {
             <div className="card stack">
               <h3>Course, tee and blackout</h3>
               <RoundSwitcher data={data} update={update} />
-              <label className="field">Course
-                <select value={data.round.courseId} onChange={async (e) => setData(await api.setup(code, { courseId: e.target.value, roundId: data.round.id }))}>
-                  {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </label>
+              <CoursePicker
+                courses={courses}
+                value={data.round.courseId}
+                onChange={async (courseId) => {
+                  const course = courses.find((item) => item.id === courseId);
+                  setData(await api.setup(code, { courseId, teeId: defaultTeeId(course), roundId: data.round.id }));
+                }}
+              />
               <label className="field">Tee
                 <select value={data.round.teeId} onChange={async (e) => setData(await api.setup(code, { teeId: e.target.value, roundId: data.round.id }))}>
-                  {(data.course?.tees || []).map((t) => <option key={t.id} value={t.id}>{t.name} · Slope {t.slopeRating}</option>)}
+                  {(data.course?.tees || []).map((t) => <option key={t.id} value={t.id}>{t.name} · Par {t.par} · Slope {t.slopeRating}</option>)}
                 </select>
               </label>
               <label className="field">Closing-holes blackout
