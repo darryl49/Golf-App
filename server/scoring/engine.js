@@ -214,7 +214,9 @@ function scoreVegasGroup({ group, players, holes, scoreMap, format, maxHole }) {
     const results = ids.map((id) => playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`)));
     const p1 = pair1Ids.map((id) => results.find((r) => r.playerId === id));
     const p2 = pair2Ids.map((id) => results.find((r) => r.playerId === id));
-    const ready = [...p1, ...p2].every((r) => r && (format.vegasUseNet ? r.net != null : r.gross != null));
+    const ready = pair1Ids.length === 2
+      && pair2Ids.length === 2
+      && [...p1, ...p2].every((r) => r && (format.vegasUseNet ? r.net != null : r.gross != null));
     if (!ready) {
       holeRows.push({ hole: hole.number, complete: false, players: results });
       continue;

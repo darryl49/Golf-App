@@ -12,6 +12,7 @@ UK English throughout: Organiser, Fourball, Handicap, Stableford.
 - WHS handicaps from Handicap Index, Slope Rating and Course Rating, with shots by Stroke Index.
 - Live multi-group leaderboards with closing-holes blackout (default after hole 15), enforced on the server.
 - Demo trip: two rounds, five fourballs, Shambles then Vegas Pairs.
+- Society section: create a society, keep a persistent member roster, and view a full-year Season Leaderboard. Demo society `SOC-2026` (Admin PIN `1357`) is pre-seeded with Paphos rounds across 2025 and 2026.
 - Pre-loaded courses include Secret Valley, Elea Estate, Aphrodite Hills and Minthis in Paphos, Cyprus. Built-in courses sync on startup, so a Render deploy adds them without wiping trips or scores.
 
 ## Local development
@@ -43,7 +44,7 @@ Production serves the built frontend and the API from the same Node process on `
    - `healthCheckPath`: `/api/health`
    - a persistent disk mounted at `/var/data`
    - `DATABASE_PATH=/var/data/foremat.db`
-4. Open the service URL. Tap **Try Demo Trip: Shambles + Vegas**. The demo join code is `PAR-482` and the Organiser PIN is `2468`.
+4. Open the service URL. Tap **View 2026 season standings** for the demo society (`SOC-2026`, Admin PIN `1357`), or **Try the demo trip**. The demo trip join code is `PAR-482` and the Organiser PIN is `2468`.
 
 The persistent disk keeps scores and events across deploys. Without the disk, Render’s filesystem is ephemeral.
 

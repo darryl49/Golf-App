@@ -50,6 +50,7 @@ function loadPlayers(db, eventId) {
     isGhost: Boolean(p.is_ghost),
     ghostRule: p.ghost_rule,
     ghostSourcePlayerId: p.ghost_source_player_id,
+    societyMemberId: p.society_member_id || null,
   }));
 }
 
@@ -214,6 +215,13 @@ export function buildEventPayload(db, event, options = {}) {
       blackoutAfterHole: event.blackout_after_hole,
       revealed: Boolean(event.revealed),
       currentRoundId: currentRound.id,
+      societyId: event.society_id || null,
+      societyCode: event.society_id
+        ? db.prepare('SELECT code FROM societies WHERE id = ?').get(event.society_id)?.code || null
+        : null,
+      societyName: event.society_id
+        ? db.prepare('SELECT name FROM societies WHERE id = ?').get(event.society_id)?.name || null
+        : null,
     },
     rounds: rounds.map((r) => ({
       id: r.id,
@@ -221,6 +229,7 @@ export function buildEventPayload(db, event, options = {}) {
       roundNumber: r.round_number,
       courseId: r.course_id,
       teeId: r.tee_id,
+      playedOn: r.played_on || null,
       formatText: r.format_text,
       format: resolveRoundFormat(r),
       handicapAllowance: r.handicap_allowance ?? parseJson(r.format_json, {}).allowancePercent ?? null,
@@ -232,6 +241,7 @@ export function buildEventPayload(db, event, options = {}) {
       roundNumber: currentRound.round_number,
       courseId: currentRound.course_id,
       teeId: currentRound.tee_id,
+      playedOn: currentRound.played_on || null,
       formatText: currentRound.format_text,
       format,
       handicapAllowance: currentRound.handicap_allowance ?? format.allowancePercent,
@@ -284,7 +294,8 @@ export function uniqueJoinCode(db) {
     const n = 100 + Math.floor(Math.random() * 900);
     const code = `PAR-${n}`;
     const exists = db.prepare('SELECT 1 FROM events WHERE code = ?').get(code);
-    if (!exists) return code;
+    const society = db.prepare('SELECT 1 FROM societies WHERE code = ?').get(code);
+    if (!exists && !society) return code;
   }
   return `PAR-${Date.now().toString().slice(-3)}`;
 }

@@ -44,6 +44,51 @@ function ensureRoundColumns(db) {
   if (!columns.includes('min_drives_per_player')) {
     db.exec('ALTER TABLE rounds ADD COLUMN min_drives_per_player INTEGER');
   }
+  if (!columns.includes('played_on')) {
+    db.exec('ALTER TABLE rounds ADD COLUMN played_on TEXT');
+  }
+}
+
+function ensureEventColumns(db) {
+  const columns = columnNames(db, 'events');
+  if (!columns.includes('society_id')) {
+    db.exec('ALTER TABLE events ADD COLUMN society_id TEXT');
+  }
+}
+
+function ensurePlayerColumns(db) {
+  const columns = columnNames(db, 'players');
+  if (!columns.includes('society_member_id')) {
+    db.exec('ALTER TABLE players ADD COLUMN society_member_id TEXT');
+  }
+}
+
+function ensureSocietyTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS societies (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      season_year INTEGER NOT NULL,
+      admin_pin TEXT NOT NULL,
+      admin_token TEXT NOT NULL,
+      scoring_rule TEXT NOT NULL DEFAULT 'all',
+      best_n INTEGER,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS society_members (
+      id TEXT PRIMARY KEY,
+      society_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      handicap_index REAL NOT NULL,
+      gender TEXT,
+      default_tee TEXT,
+      removed_at TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (society_id) REFERENCES societies(id)
+    );
+  `);
 }
 
 function migrate(db) {
@@ -137,6 +182,9 @@ function migrate(db) {
   `);
   ensureCourseColumns(db);
   ensureRoundColumns(db);
+  ensureEventColumns(db);
+  ensurePlayerColumns(db);
+  ensureSocietyTables(db);
 }
 
 function seedCourses(db) {

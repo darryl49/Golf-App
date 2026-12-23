@@ -22,7 +22,11 @@ async function request(path, options = {}) {
     'Content-Type': 'application/json',
     ...(options.headers || {}),
   };
-  if (session?.organiserToken) headers['x-organiser-token'] = session.organiserToken;
+  const societyCall = String(path).startsWith('/api/societies');
+  const token = societyCall
+    ? (session?.societyAdminToken || session?.organiserToken)
+    : session?.organiserToken;
+  if (token) headers['x-organiser-token'] = token;
   const res = await fetch(path, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -59,4 +63,14 @@ export const api = {
   reveal: (code, pin) => request(`/api/events/${code}/reveal`, { method: 'POST', body: JSON.stringify({ pin }) }),
   addRound: (code, body) => request(`/api/events/${code}/rounds`, { method: 'POST', body: JSON.stringify(body) }),
   saveCourse: (body) => request('/api/courses', { method: 'POST', body: JSON.stringify(body) }),
+  lookupJoin: (code) => request(`/api/join/${code}`),
+  demoSociety: () => request('/api/demo-society'),
+  createSociety: (body) => request('/api/societies', { method: 'POST', body: JSON.stringify(body) }),
+  unlockSociety: (code, pin) => request(`/api/societies/${code}/admin`, { method: 'POST', body: JSON.stringify({ pin }) }),
+  society: (code, year) => request(`/api/societies/${code}${year ? `?year=${year}` : ''}`),
+  season: (code, year) => request(`/api/societies/${code}/season${year ? `?year=${year}` : ''}`),
+  addMember: (code, body) => request(`/api/societies/${code}/members`, { method: 'POST', body: JSON.stringify(body) }),
+  updateMember: (code, memberId, body) => request(`/api/societies/${code}/members/${memberId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  removeMember: (code, memberId) => request(`/api/societies/${code}/members/${memberId}`, { method: 'DELETE' }),
+  startSocietyRound: (code, body) => request(`/api/societies/${code}/rounds`, { method: 'POST', body: JSON.stringify(body) }),
 };
