@@ -1,0 +1,931 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { api, clearSession, loadSession, saveSession } from './api.js';
+import { FlagMark, Wordmark } from './brand/Logo.jsx';
+import ScoreSymbol from './brand/ScoreSymbol.jsx';
+import {
+  IconGroups,
+  IconHandicaps,
+  IconLeaderboard,
+  IconLock,
+  IconMinus,
+  IconOrganiser,
+  IconPlus,
+  IconScorecard,
+} from './brand/Icons.jsx';
+
+const FORMAT_CARDS = [
+  { id: 'stableford-singles', name: 'Singles Stableford', text: 'Singles Stableford, 95% handicap', desc: 'Each player scores their own Stableford points.' },
+  { id: 'betterball', name: 'Fourball betterball', text: 'Fourball betterball Stableford, 85% handicap, best 1 counts', desc: 'Best Stableford score in the fourball counts.' },
+  { id: 'shambles', name: 'Fourball Shambles', text: '4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count', desc: 'Pick a drive, then best two Stableford scores count.' },
+  { id: 'shambles-par3', name: 'Shambles and par 3s', text: '4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count, all 4 on par 3s', desc: 'Best two count, and all four count on par 3s.' },
+  { id: 'vegas', name: 'Vegas pairs', text: 'Vegas pairs, A&B vs C&D, birdie flip, lowest total wins', desc: 'A and B versus C and D. Lowest total wins.' },
+  { id: 'scramble', name: 'Texas Scramble', text: 'Texas scramble 4-ball, 25/20/15/10 team handicap, 3 drives each', desc: 'One team ball, with a shared team handicap.' },
+  { id: 'waltz', name: 'Waltz 1-2-3', text: 'Waltz cha-cha-cha 1-2-3, 4-ball Stableford, 85% handicap', desc: 'One, then two, then three scores count.' },
+  { id: 'yellow-ball', name: 'Yellow ball', text: 'Yellow ball, rotating player counts double Stableford plus best 1 other', desc: 'The Yellow ball score counts double each hole.' },
+  { id: 'multiplier', name: 'Multiplier', text: 'Multiplier, multiply best 2 Stableford scores on each hole', desc: 'Best two Stableford scores are multiplied.' },
+  { id: 'sixes', name: 'Sixes', text: '6-6-6 sixes, rotating pairs every 6 holes', desc: 'Pairs change every six holes.' },
+  { id: 'medal', name: 'Strokeplay', text: 'Strokeplay medal, 95% handicap, lowest net wins', desc: 'Lowest net score wins.' },
+];
+
+function useSession() {
+  const [session, setSession] = useState(() => loadSession());
+  const update = (next) => {
+    const merged = { ...(session || {}), ...next };
+    saveSession(merged);
+    setSession(merged);
+  };
+  const reset = () => {
+    clearSession();
+    setSession(null);
+  };
+  return { session, update, reset };
+}
+
+function useEvent(session, roundId) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+
+  const refresh = async () => {
+    if (!session?.code) return;
+    try {
+      const payload = await api.event(session.code, { roundId: roundId || session.roundId, groupId: session.groupId });
+      setData(payload);
+      setError('');
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 3500);
+    return () => clearInterval(timer);
+  }, [session?.code, session?.groupId, session?.roundId, roundId]);
+
+  return { data, error, refresh, setData };
+}
+
+function OptionCard({ selected, title, desc, onClick }) {
+  return (
+    <button type="button" className={`option ${selected ? 'selected' : ''}`} onClick={onClick}>
+      <span className="radio" />
+      <span>
+        <strong>{title}</strong>
+        {desc && <span className="desc">{desc}</span>}
+      </span>
+    </button>
+  );
+}
+
+function Landing() {
+  const navigate = useNavigate();
+  const { update } = useSession();
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const startDemo = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const demo = await api.demo();
+      update({ code: demo.code, demoPin: demo.pin });
+      navigate(`/e/${demo.code}/join`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="opening">
+      <div className="opening-top">
+        <FlagMark main="#FFFFFF" className="lg" />
+      </div>
+      <div className="opening-copy">
+        <Wordmark main="#FFFFFF" ring="#14201B" className="lg" />
+        <p className="tagline">Every score. Every format.</p>
+      </div>
+      <div className="opening-actions">
+        {!joinOpen ? (
+          <>
+            <button className="btn dark" onClick={() => navigate('/start')}>Start a round</button>
+            <button className="btn secondary" onClick={() => setJoinOpen(true)}>Join with a code</button>
+            <button className="btn secondary" onClick={startDemo} disabled={busy}>Try the demo trip</button>
+          </>
+        ) : (
+          <>
+            <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="PAR-482" />
+            <button
+              className="btn dark"
+              disabled={!code}
+              onClick={() => {
+                update({ code: code.toUpperCase() });
+                navigate(`/e/${code.toUpperCase()}/join`);
+              }}
+            >
+              Join the round
+            </button>
+            <button className="btn secondary" onClick={() => setJoinOpen(false)}>Back</button>
+          </>
+        )}
+        {error && <p>{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+function StartRoundPage() {
+  const navigate = useNavigate();
+  const { update } = useSession();
+  const [step, setStep] = useState('format');
+  const [formatId, setFormatId] = useState('shambles');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [courses, setCourses] = useState([]);
+  const [create, setCreate] = useState({ name: '', kind: 'day', pin: '', courseId: 'belfry-brabazon' });
+  const chosen = FORMAT_CARDS.find((f) => f.id === formatId) || FORMAT_CARDS[0];
+
+  useEffect(() => {
+    api.courses().then((d) => setCourses(d.courses)).catch(() => {});
+  }, []);
+
+  const createEvent = async () => {
+    setBusy(true);
+    try {
+      const created = await api.createEvent({
+        name: create.name || (create.kind === 'trip' ? 'Golf trip' : 'Society day'),
+        kind: create.kind,
+        pin: create.pin || undefined,
+        courseId: create.courseId,
+        teeId: 'yellow',
+        formatText: chosen.text,
+        rounds: create.kind === 'trip' ? 2 : 1,
+      });
+      update({ code: created.code, organiserToken: created.organiserToken, demoPin: created.pin });
+      navigate(`/e/${created.code}/organiser`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (step === 'format') {
+    return (
+      <div className="light-screen">
+        <Link to="/" className="muted" style={{ textDecoration: 'none', minHeight: 48, display: 'inline-flex', alignItems: 'center' }}>Back</Link>
+        <h1 className="screen-title">Pick your format</h1>
+        {FORMAT_CARDS.map((format) => (
+          <OptionCard
+            key={format.id}
+            selected={formatId === format.id}
+            title={format.name}
+            desc={format.desc}
+            onClick={() => setFormatId(format.id)}
+          />
+        ))}
+        <div className="sticky-bottom">
+          <button className="btn" onClick={() => setStep('details')}>Continue</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="light-screen">
+      <button className="btn ghost" onClick={() => setStep('format')}>Back to formats</button>
+      <h1 className="screen-title">Set up the round</h1>
+      <div className="card stack">
+        <label className="field">Event name
+          <input value={create.name} onChange={(e) => setCreate({ ...create, name: e.target.value })} placeholder="Thursday society" />
+        </label>
+        <OptionCard selected={create.kind === 'day'} title="Society day" desc="One round." onClick={() => setCreate({ ...create, kind: 'day' })} />
+        <OptionCard selected={create.kind === 'trip'} title="Golf trip" desc="More than one round." onClick={() => setCreate({ ...create, kind: 'trip' })} />
+        <label className="field">Course
+          <select value={create.courseId} onChange={(e) => setCreate({ ...create, courseId: e.target.value })}>
+            {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+        <label className="field">Organiser PIN
+          <input value={create.pin} onChange={(e) => setCreate({ ...create, pin: e.target.value })} placeholder="Optional 4 digits" />
+        </label>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <button className="btn" disabled={busy} onClick={createEvent}>Create the round</button>
+    </div>
+  );
+}
+
+function JoinPage() {
+  const { code } = useParams();
+  const navigate = useNavigate();
+  const { session, update } = useSession();
+  const [data, setData] = useState(null);
+  const [playerId, setPlayerId] = useState(session?.playerId || '');
+  const [groupId, setGroupId] = useState(session?.groupId || '');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api.event(code).then(setData).catch((err) => setError(err.message));
+  }, [code]);
+
+  if (error) return <div className="light-screen"><p className="error">{error}</p><Link to="/">Back</Link></div>;
+  if (!data) return <div className="light-screen"><p>Loading {code}</p></div>;
+
+  const confirm = () => {
+    update({ code: code.toUpperCase(), playerId, groupId, roundId: data.round.id });
+    navigate(`/e/${code}/scorecard`);
+  };
+
+  return (
+    <div className="light-screen">
+      <Wordmark />
+      <h1 className="screen-title">Join the round</h1>
+      <p className="muted">{data.event.name} · {data.event.code}</p>
+      <h2 style={{ fontSize: 20, margin: '8px 0 0' }}>Who are you</h2>
+      {data.players.filter((p) => !p.isGhost).map((p) => (
+        <OptionCard key={p.id} selected={playerId === p.id} title={p.name} desc={`Handicap index ${p.handicapIndex}`} onClick={() => setPlayerId(p.id)} />
+      ))}
+      <h2 style={{ fontSize: 20, margin: '8px 0 0' }}>Fourball</h2>
+      {data.groups.map((g) => (
+        <OptionCard key={g.id} selected={groupId === g.id} title={g.name} onClick={() => setGroupId(g.id)} />
+      ))}
+      <button className="btn" disabled={!playerId || !groupId} onClick={confirm}>Go to the first tee</button>
+      <button className="btn ghost" onClick={() => { update({ code: code.toUpperCase() }); navigate(`/e/${code}/organiser`); }}>
+        I am the Organiser
+      </button>
+    </div>
+  );
+}
+
+function Shell({ children, wide, dark, hideTop }) {
+  const { code } = useParams();
+  const location = useLocation();
+  const items = [
+    ['scorecard', 'Scorecard', 'Scorecard', IconScorecard],
+    ['leaderboard', 'Board', 'Leaderboard', IconLeaderboard],
+    ['groups', 'Groups', 'Groups', IconGroups],
+    ['handicaps', 'Handicap', 'Handicaps', IconHandicaps],
+    ['organiser', 'Organiser', 'Organiser', IconOrganiser],
+  ];
+  return (
+    <div className={`app-shell ${wide ? 'wide' : ''} ${dark ? 'dark' : ''}`}>
+      {!hideTop && (
+        <header className="topbar">
+          <Wordmark main="#FFFFFF" ring="#FF7A52" />
+          <Link to="/">Home</Link>
+        </header>
+      )}
+      {children}
+      <nav className="bottom-nav">
+        {items.map(([path, label, aria, Icon]) => (
+          <Link key={path} to={`/e/${code}/${path}`} aria-label={aria} className={location.pathname.endsWith(path) ? 'active' : ''}>
+            <Icon />
+            {label}
+          </Link>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+function RoundSwitcher({ data, update, dark }) {
+  if (!data || data.rounds.length < 2) return null;
+  return (
+    <div className="round-switch">
+      {data.rounds.map((round) => (
+        <button
+          key={round.id}
+          className={`chip ${data.round.id === round.id ? 'active' : ''}`}
+          onClick={() => update({ roundId: round.id })}
+        >
+          {round.roundNumber ? `Round ${round.roundNumber}` : round.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ScorecardPage() {
+  const { code } = useParams();
+  const { session, update } = useSession();
+  const { data, error, setData } = useEvent(session?.code === code ? session : { ...session, code });
+  const [hole, setHole] = useState(1);
+  const group = data?.groups.find((g) => g.id === session?.groupId) || data?.groups[0];
+  const teeHole = data?.tee?.holes.find((h) => h.number === hole);
+  const format = data?.round.format;
+
+  const scoresForHole = useMemo(() => {
+    const map = {};
+    (data?.scores || []).forEach((s) => {
+      if (s.hole === hole) map[s.playerId] = s;
+    });
+    return map;
+  }, [data, hole]);
+
+  const teamHole = (data?.teamHoles || []).find((t) => t.groupId === group?.id && t.hole === hole);
+  const drivePlayerId = format?.family === 'scramble'
+    ? teamHole?.drivePlayerId
+    : group?.playerIds.find((id) => scoresForHole[id]?.driveUsed);
+
+  if (!session?.groupId) return <Navigate to={`/e/${code}/join`} />;
+  if (error) return <Shell hideTop><div className="page"><p className="error">{error}</p></div></Shell>;
+  if (!data || !group || !teeHole) return <Shell hideTop><div className="page"><p>Loading scorecard</p></div></Shell>;
+
+  const players = group.playerIds.map((id) => data.players.find((p) => p.id === id)).filter(Boolean);
+  const groupScore = data.leaderboard.groups.find((g) => g.groupId === group.id)
+    || data.leaderboard.groups.find((g) => String(g.groupId).startsWith(group.id));
+  const holeResult = groupScore?.holes?.find((h) => h.hole === hole);
+
+  const save = async (nextScores, nextDrive = drivePlayerId, teamGross = teamHole?.gross) => {
+    const payload = await api.saveScores(code, {
+      roundId: data.round.id,
+      groupId: group.id,
+      hole,
+      drivePlayerId: nextDrive,
+      teamGross,
+      scores: nextScores,
+    });
+    setData(payload);
+  };
+
+  const setGross = (playerId, gross) => {
+    const nextValue = Math.max(1, Math.min(15, gross));
+    const next = players.map((p) => ({
+      playerId: p.id,
+      gross: p.id === playerId ? nextValue : (scoresForHole[p.id]?.gross ?? null),
+      driveUsed: drivePlayerId === p.id,
+    }));
+    save(next);
+  };
+
+  const bump = (playerId, delta, current) => {
+    const base = current == null ? teeHole.par : current;
+    setGross(playerId, current == null && delta > 0 ? teeHole.par : base + delta);
+  };
+
+  const cue = formatCue(format, hole, teeHole, group, data.players, holeResult);
+
+  return (
+    <Shell hideTop>
+      <header className="score-header">
+        <div className="spread">
+          <Wordmark main="#FFFFFF" ring="#FF7A52" />
+          <Link to="/" style={{ color: '#B9C9BD', textDecoration: 'none', fontWeight: 600 }}>Home</Link>
+        </div>
+        <div className="format-line" style={{ marginTop: 12 }}>{cue}</div>
+        <div className="hole-line">
+          <button className="hole-step" onClick={() => setHole(Math.max(1, hole - 1))} aria-label="Previous hole">‹</button>
+          <div style={{ textAlign: 'center' }}>
+            <h1>Hole {hole}</h1>
+            <div className="format-line">Par {teeHole.par} · Stroke index {teeHole.strokeIndex}</div>
+          </div>
+          <button className="hole-step" onClick={() => setHole(Math.min(18, hole + 1))} aria-label="Next hole">›</button>
+        </div>
+      </header>
+      <div className="page stack">
+        <RoundSwitcher data={data} update={update} />
+        {data.event.blackoutAfterHole && hole > data.event.blackoutAfterHole && !data.event.revealed && (
+          <div className="banner">Holes after {data.event.blackoutAfterHole} stay on your card. The live board stays locked until the Organiser reveals.</div>
+        )}
+
+        {format.requiresDrive && (
+          <div className="card stack">
+            <strong>Whose drive was used</strong>
+            <div className="drive-row">
+              {players.filter((p) => !p.isGhost).map((p) => (
+                <button
+                  key={p.id}
+                  className={`drive-btn ${drivePlayerId === p.id ? 'active' : ''}`}
+                  onClick={() => {
+                    if (format.family === 'scramble') save([], p.id, teamHole?.gross ?? null);
+                    else {
+                      const next = players.map((pl) => ({
+                        playerId: pl.id,
+                        gross: scoresForHole[pl.id]?.gross ?? null,
+                        driveUsed: pl.id === p.id,
+                      }));
+                      save(next, p.id);
+                    }
+                  }}
+                >
+                  {p.name.split(' ')[0]}
+                </button>
+              ))}
+            </div>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              {(group.driveTracker || []).map((d) => (
+                <span key={d.playerId} className={`badge ${d.met ? 'ok' : ''}`}>{d.name?.split(' ')[0]} {d.label}</span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {format.family === 'scramble' ? (
+          <div className="player-card">
+            <div className="spread">
+              <h3>{group.name} team score</h3>
+              <span>Team handicap {group.teamPlayingHandicap}</span>
+            </div>
+            <div className="score-controls">
+              <button className="pm-btn" onClick={() => save([], drivePlayerId, Math.max(1, (teamHole?.gross || teeHole.par) - 1))}><IconMinus /></button>
+              <ScoreSymbol score={teamHole?.gross} par={teeHole.par} />
+              <button className="pm-btn" onClick={() => save([], drivePlayerId, teamHole?.gross == null ? teeHole.par : teamHole.gross + 1)}><IconPlus /></button>
+            </div>
+          </div>
+        ) : players.map((player) => {
+          const shots = player.shots?.find((s) => s.hole === hole)?.shots || 0;
+          const selected = scoresForHole[player.id]?.gross ?? holeResult?.players?.find((p) => p.playerId === player.id)?.gross ?? null;
+          const points = holeResult?.players?.find((p) => p.playerId === player.id)?.points;
+          const counting = holeResult?.countingPlayerIds?.includes(player.id);
+          return (
+            <div key={player.id} className={`player-card ${counting ? 'counting' : ''}`}>
+              <div className="spread">
+                <h3>{player.name}{player.isGhost ? ' · Ghost' : ''}</h3>
+                <span>Playing {player.playingHandicap}</span>
+              </div>
+              <div className="row">
+                <ShotDots shots={shots} />
+                {points != null && <span className="badge">{points} pts</span>}
+                {counting && <span className="badge ok">Counts this hole</span>}
+                {format.family === 'yellow_ball' && holeResult?.yellowBallPlayerId === player.id && <span className="badge">Yellow ball</span>}
+              </div>
+              {!player.isGhost ? (
+                <div className="score-controls">
+                  <button className="pm-btn" onClick={() => bump(player.id, -1, selected)} aria-label={`Lower ${player.name} score`}><IconMinus /></button>
+                  <ScoreSymbol score={selected} par={teeHole.par} />
+                  <button className="pm-btn" onClick={() => bump(player.id, 1, selected)} aria-label={`Raise ${player.name} score`}><IconPlus /></button>
+                </div>
+              ) : (
+                <div className="score-controls">
+                  <span />
+                  <ScoreSymbol score={selected} par={teeHole.par} />
+                  <span />
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {format.family === 'vegas' && holeResult?.pair1 && (
+          <div className="card">
+            <strong>Vegas this hole</strong>
+            <p>Pair 1: {holeResult.pair1.raw}{holeResult.pair1.flipped ? ` becomes ${holeResult.pair1.number}` : ` = ${holeResult.pair1.number}`}</p>
+            <p>Pair 2: {holeResult.pair2.raw}{holeResult.pair2.flipped ? ` becomes ${holeResult.pair2.number} after the flip` : ` = ${holeResult.pair2.number}`}</p>
+          </div>
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+function ShotDots({ shots }) {
+  if (!shots) return <span className="muted">No shot</span>;
+  const n = Math.abs(shots);
+  return (
+    <div className="row">
+      <div className="dots">
+        {Array.from({ length: n }, (_, i) => <span key={i} className={`dot ${shots < 0 ? 'plus' : ''}`} />)}
+      </div>
+      <span className="muted">{shots > 0 ? `${shots} shot${shots > 1 ? 's' : ''}` : `${n} shot${n > 1 ? 's' : ''} given back`}</span>
+    </div>
+  );
+}
+
+function formatCue(format, hole, teeHole, group, players, holeResult) {
+  if (!format) return '';
+  if (format.family === 'shambles') {
+    const best = teeHole.par === 3 && format.par3AllCount ? 4 : format.countBest;
+    return `Shambles · best ${best} count${format.minDrives ? ` · ${format.minDrives} drives each` : ''}`;
+  }
+  if (format.family === 'vegas') return 'Vegas pairs · A and B versus C and D';
+  if (format.family === 'scramble') return `Texas Scramble · team handicap ${group.teamPlayingHandicap ?? ''}`;
+  if (format.family === 'waltz') return `Waltz · best ${format.waltzPattern[(hole - 1) % 3]} count`;
+  if (format.family === 'yellow_ball') {
+    const yid = holeResult?.yellowBallPlayerId || group.playerIds[(hole - 1) % group.playerIds.length];
+    const name = players.find((p) => p.id === yid)?.name || 'Yellow ball';
+    return `Yellow ball · ${name}`;
+  }
+  if (format.family === 'multiplier') return 'Multiplier · best two scores multiplied';
+  if (format.family === 'sixes') {
+    const label = hole <= 6 ? 'A and B versus C and D' : hole <= 12 ? 'A and C versus B and D' : 'A and D versus B and C';
+    return `Sixes · ${label}`;
+  }
+  if (format.family === 'strokeplay') return 'Strokeplay · lowest net wins';
+  return `${format.name} · enter the gross score`;
+}
+
+function shortName(name) {
+  if (!name) return 'The leader';
+  if (name.includes('&')) {
+    return name.split('&').map((part) => part.trim().split(' ')[0]).join(' and ');
+  }
+  return name;
+}
+
+function leaderHeadline(board) {
+  const leader = board.entries[0];
+  const second = board.entries[1];
+  if (!leader) return 'No scores yet';
+  const who = shortName(leader.name);
+  const plural = who.includes(' and ');
+  const verb = plural ? 'lead' : 'leads';
+  const thru = board.blackoutActive ? ` through ${board.maxHole}` : leader.thru ? ` through ${leader.thru}` : '';
+  if (!second) return `${who} ${verb}${thru}`;
+  const gap = Math.abs(leader.total - second.total);
+  if (gap === 0) return `${who} ${plural ? 'are' : 'is'} tied${thru}`;
+  if (!board.lowestWins && gap === 1) return `${who} ${verb} by a point${thru}`;
+  const unit = board.lowestWins ? ' on the total' : gap === 1 ? ' point' : ' points';
+  return `${who} ${verb} by ${gap}${unit}${thru}`;
+}
+
+function LeaderboardPage() {
+  const { code } = useParams();
+  const { session, update } = useSession();
+  const { data, error } = useEvent(session?.code === code ? session : { code });
+  const [revealPin, setRevealPin] = useState('');
+  const [msg, setMsg] = useState('');
+
+  if (!data) return <Shell dark hideTop><div className="page dark"><p>{error || 'Loading leaderboard'}</p></div></Shell>;
+  const board = data.leaderboard;
+
+  const handicapFor = (entry) => {
+    const player = data.players.find((p) => p.id === entry.id);
+    if (player) return player.playingHandicap;
+    const group = data.groups.find((g) => g.id === entry.groupId || g.id === entry.id);
+    if (group?.teamPlayingHandicap != null) return group.teamPlayingHandicap;
+    return null;
+  };
+
+  return (
+    <Shell dark hideTop>
+      <div className="page dark stack">
+        <div className="leader-head">
+          <Wordmark main="#FFFFFF" ring="#FF7A52" />
+          <h1 className="screen-title" style={{ color: '#FFFFFF', marginTop: 16 }}>{leaderHeadline(board)}</h1>
+          <p className="muted">{board.blackoutActive ? `Standings through hole ${board.maxHole}` : 'Full 18 holes'}{board.lowestWins ? ' · lowest wins' : ''}</p>
+        </div>
+        <RoundSwitcher data={data} update={update} dark />
+        {board.blackoutActive && (
+          <div className="banner">Closing holes are locked. The board uses holes 1 to {board.maxHole} only.</div>
+        )}
+        {data.event.revealed && <div className="banner">Final leaderboard revealed. Full cards are open.</div>}
+        <div>
+          {board.entries.map((entry) => (
+            <div className="leader-row" key={entry.id}>
+              <div className="pos">{entry.position}</div>
+              <div>
+                <strong>{entry.name}</strong>
+                <div className="muted">
+                  {handicapFor(entry) != null ? `Handicap ${handicapFor(entry)} · ` : ''}
+                  Thru {entry.thru}
+                  {entry.locked && <> · <span className="badge lock"><IconLock /> 16–18 locked</span></>}
+                </div>
+              </div>
+              <div className={`leader-score ${entry.position === 1 ? 'lead' : ''}`}>{entry.total}</div>
+            </div>
+          ))}
+          {!board.entries.length && <p className="muted">No scores yet.</p>}
+        </div>
+        {data.tripStandings && (
+          <div>
+            <h2 className="screen-title" style={{ fontSize: 28, color: '#fff' }}>Trip standing</h2>
+            {data.tripStandings.map((round) => (
+              <div key={round.roundId} style={{ marginBottom: 18 }}>
+                <p className="muted">{round.name}{round.lowestWins ? ' · lowest wins' : ''}</p>
+                {round.entries.map((row) => (
+                  <div className="leader-row" key={`${round.roundId}-${row.id}`}>
+                    <div className="pos">{row.position}</div>
+                    <div>{row.name}</div>
+                    <div className={`leader-score ${row.position === 1 ? 'lead' : ''}`}>{row.total}</div>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+        {board.blackoutActive && session?.organiserToken && (
+          <div className="stack">
+            <h3>Reveal the final board</h3>
+            <input value={revealPin} onChange={(e) => setRevealPin(e.target.value)} placeholder="Organiser PIN" />
+            <button className="btn" onClick={async () => {
+              try {
+                await api.reveal(code, revealPin);
+                setMsg('Leaderboard revealed.');
+              } catch (err) {
+                setMsg(err.message);
+              }
+            }}>Reveal the final board</button>
+            {msg && <p>{msg}</p>}
+          </div>
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+function GroupsPage() {
+  const { code } = useParams();
+  const { session, update } = useSession();
+  const { data } = useEvent(session?.code === code ? session : { code });
+  if (!data) return <Shell><div className="page"><p>Loading groups</p></div></Shell>;
+  return (
+    <Shell>
+      <div className="page stack">
+        <h1 className="screen-title">Groups</h1>
+        <RoundSwitcher data={data} update={update} />
+        {data.groups.map((group) => (
+          <div className="card" key={group.id}>
+            <div className="spread">
+              <h3>{group.name}</h3>
+              <span className={`badge ${group.locked ? 'lock' : ''}`}>
+                {group.locked && <IconLock />}
+                {group.statusLabel || `Thru ${group.thru || 0}`}
+              </span>
+            </div>
+            <ul>
+              {group.playerIds.map((id) => {
+                const p = data.players.find((pl) => pl.id === id);
+                return <li key={id}>{p?.name}{p?.isGhost ? ' · Ghost' : ''} · Playing {p?.playingHandicap}</li>;
+              })}
+            </ul>
+            {!!group.driveTracker?.length && data.round.format.requiresDrive && (
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                {group.driveTracker.map((d) => <span key={d.playerId} className={`badge ${d.met ? 'ok' : ''}`}>{d.name?.split(' ')[0]} {d.label}</span>)}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
+function HandicapsPage() {
+  const { code } = useParams();
+  const { session, update } = useSession();
+  const { data } = useEvent(session?.code === code ? session : { code });
+  const [open, setOpen] = useState(null);
+  if (!data) return <Shell><div className="page"><p>Loading handicaps</p></div></Shell>;
+  return (
+    <Shell>
+      <div className="page stack">
+        <h1 className="screen-title">Handicaps</h1>
+        <RoundSwitcher data={data} update={update} />
+        <p className="muted">{data.course?.name} · {data.tee?.name} · Slope {data.tee?.slopeRating} · Course rating {data.tee?.courseRating} · Par {data.tee?.par}</p>
+        <p className="muted">Course handicap uses the index, slope and course rating. Playing handicap uses the {data.round.format.allowancePercent}% allowance.</p>
+        <div className="card" style={{ overflowX: 'auto' }}>
+          <table className="table">
+            <thead>
+              <tr><th>Player</th><th>Index</th><th>Course</th><th>Playing</th></tr>
+            </thead>
+            <tbody>
+              {data.players.map((p) => (
+                <tr key={p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
+                  <td>{p.name}</td>
+                  <td>{p.handicapIndex}</td>
+                  <td>{p.courseHandicap}</td>
+                  <td style={{ color: '#1F4A38', fontWeight: 800 }}>{p.playingHandicap}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {open && (
+          <div className="card">
+            <h3>Shots received</h3>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              {data.players.find((p) => p.id === open)?.shots.map((s) => (
+                <span key={s.hole} className="badge">Hole {s.hole} · {s.shots}</span>
+              ))}
+            </div>
+          </div>
+        )}
+        {data.round.format.family === 'scramble' && (
+          <div className="card">
+            <h3>Scramble team handicaps</h3>
+            {data.groups.map((g) => <p key={g.id}>{g.name}: {g.teamPlayingHandicap}</p>)}
+          </div>
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+function OrganiserPage() {
+  const { code } = useParams();
+  const { session, update } = useSession();
+  const { data, refresh, setData } = useEvent({ ...(session || {}), code });
+  const [pin, setPin] = useState('');
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [quick, setQuick] = useState([]);
+  const [courses, setCourses] = useState([]);
+  const [playerForm, setPlayerForm] = useState({ name: '', handicapIndex: 18, isGhost: false, ghostRule: 'net_par' });
+  const [message, setMessage] = useState('');
+  const unlocked = Boolean(session?.organiserToken);
+
+  useEffect(() => {
+    api.quickFormats().then((d) => setQuick(d.formats)).catch(() => {});
+    api.courses().then((d) => setCourses(d.courses)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (data?.round?.formatText) setText(data.round.formatText);
+  }, [data?.round?.id]);
+
+  useEffect(() => {
+    if (!text) return undefined;
+    const t = setTimeout(() => {
+      api.parseFormat(text).then((d) => setPreview(d.format)).catch(() => {});
+    }, 200);
+    return () => clearTimeout(t);
+  }, [text]);
+
+  const unlock = async () => {
+    try {
+      const res = await api.unlockOrganiser(code, pin);
+      update({ code, organiserToken: res.organiserToken });
+      setMessage('Organiser tools unlocked.');
+      refresh();
+    } catch (err) {
+      setMessage(err.message);
+    }
+  };
+
+  if (!data) return <Shell wide><div className="page"><p>Loading Organiser</p></div></Shell>;
+
+  return (
+    <Shell wide>
+      <div className="page stack">
+        <h1 className="screen-title">Organiser</h1>
+        <p className="muted">Join code {data.event.code} · {data.event.name}</p>
+        {!unlocked && (
+          <div className="card stack">
+            <h3>Enter the Organiser PIN</h3>
+            {session?.demoPin && <p className="muted">Demo PIN {session.demoPin}</p>}
+            <input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="PIN" />
+            <button className="btn" onClick={unlock}>Unlock</button>
+            {message && <p>{message}</p>}
+          </div>
+        )}
+
+        {unlocked && (
+          <>
+            <div className="card stack">
+              <h3>Weekly format feeder</h3>
+              <p className="muted">Type or paste the weekly format in plain English. Check the preview, then apply it.</p>
+              <div className="round-switch">
+                {quick.map((q) => (
+                  <button key={q.id} className={`chip ${text === q.text ? 'active' : ''}`} onClick={() => setText(q.text)}>{q.label}</button>
+                ))}
+              </div>
+              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count, all 4 on par 3s" />
+              {preview && (
+                <div className="stack preview">
+                  <h3>How this round will score</h3>
+                  <ul>
+                    {preview.preview.map((line) => <li key={line}>{line}</li>)}
+                  </ul>
+                  <button className="btn" onClick={async () => {
+                    const payload = await api.applyFormat(code, { text, roundId: data.round.id });
+                    setData(payload);
+                    setMessage('Format applied. Handicaps recalculated.');
+                  }}>Confirm and apply</button>
+                  <button className="btn ghost" onClick={async () => {
+                    await api.savePreset(code, { name: preview.name, text, format: preview });
+                    setMessage('Saved as a society preset.');
+                  }}>Save preset</button>
+                </div>
+              )}
+              {!!data.presets?.length && (
+                <div className="stack">
+                  {data.presets.map((p) => <OptionCard key={p.id} selected={false} title={p.name} onClick={() => setText(p.formatText)} />)}
+                </div>
+              )}
+            </div>
+
+            <div className="card stack">
+              <h3>Course, tee and blackout</h3>
+              <RoundSwitcher data={data} update={update} />
+              <label className="field">Course
+                <select value={data.round.courseId} onChange={async (e) => setData(await api.setup(code, { courseId: e.target.value, roundId: data.round.id }))}>
+                  {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label className="field">Tee
+                <select value={data.round.teeId} onChange={async (e) => setData(await api.setup(code, { teeId: e.target.value, roundId: data.round.id }))}>
+                  {(data.course?.tees || []).map((t) => <option key={t.id} value={t.id}>{t.name} · Slope {t.slopeRating}</option>)}
+                </select>
+              </label>
+              <label className="field">Closing-holes blackout
+                <select
+                  value={data.event.blackoutAfterHole ?? 'off'}
+                  onChange={async (e) => setData(await api.setup(code, { blackoutAfterHole: e.target.value === 'off' ? 'off' : Number(e.target.value) }))}
+                >
+                  <option value="off">Off</option>
+                  {[12, 13, 14, 15, 16].map((n) => <option key={n} value={n}>After hole {n}</option>)}
+                </select>
+              </label>
+              <button className="btn" onClick={async () => {
+                try {
+                  setData(await api.reveal(code, pin || session.demoPin));
+                  setMessage('Final leaderboard revealed.');
+                } catch (err) {
+                  setMessage(err.message);
+                }
+              }}>Reveal the final board</button>
+            </div>
+
+            <div className="card stack">
+              <h3>Players and ghosts</h3>
+              <div className="row">
+                <input placeholder="Name" value={playerForm.name} onChange={(e) => setPlayerForm({ ...playerForm, name: e.target.value })} />
+                <input type="number" step="0.1" value={playerForm.handicapIndex} onChange={(e) => setPlayerForm({ ...playerForm, handicapIndex: e.target.value })} />
+              </div>
+              <OptionCard selected={playerForm.isGhost} title="Ghost player" desc="Net par, blind draw or field average." onClick={() => setPlayerForm({ ...playerForm, isGhost: !playerForm.isGhost })} />
+              {playerForm.isGhost && (
+                <>
+                  <OptionCard selected={playerForm.ghostRule === 'net_par'} title="Net par" onClick={() => setPlayerForm({ ...playerForm, ghostRule: 'net_par' })} />
+                  <OptionCard selected={playerForm.ghostRule === 'blind_draw'} title="Blind draw" onClick={() => setPlayerForm({ ...playerForm, ghostRule: 'blind_draw' })} />
+                  <OptionCard selected={playerForm.ghostRule === 'field_average'} title="Field average" onClick={() => setPlayerForm({ ...playerForm, ghostRule: 'field_average' })} />
+                </>
+              )}
+              <button className="btn" onClick={async () => {
+                setData(await api.addPlayer(code, playerForm));
+                setPlayerForm({ ...playerForm, name: '' });
+              }}>Add player</button>
+              <button className="btn ghost" onClick={async () => setData(await api.autoGroups(code, data.round.id))}>Fill the fourballs</button>
+              {data.players.map((p) => (
+                <div className="spread" key={p.id}>
+                  <span>{p.name} · Index {p.handicapIndex}{p.isGhost ? ` · Ghost` : ''}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="card stack">
+              <h3>Custom course and slope</h3>
+              <CustomCourseForm onSaved={async () => {
+                const list = await api.courses();
+                setCourses(list.courses);
+                setMessage('Course saved.');
+              }} />
+            </div>
+
+            {data.event.kind === 'trip' && (
+              <button className="btn" onClick={async () => setData(await api.addRound(code, { formatText: text }))}>Add a trip round</button>
+            )}
+            {message && <p className="success">{message}</p>}
+          </>
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+function CustomCourseForm({ onSaved }) {
+  const [name, setName] = useState('');
+  const [slope, setSlope] = useState(130);
+  const [cr, setCr] = useState(71.2);
+  const [par, setPar] = useState(72);
+  return (
+    <div className="stack">
+      <input placeholder="Course name" value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="row">
+        <input type="number" value={slope} onChange={(e) => setSlope(e.target.value)} placeholder="Slope" />
+        <input type="number" value={cr} onChange={(e) => setCr(e.target.value)} placeholder="CR" />
+        <input type="number" value={par} onChange={(e) => setPar(e.target.value)} placeholder="Par" />
+      </div>
+      <button className="btn" onClick={async () => {
+        const sis = [7, 11, 3, 15, 1, 13, 9, 17, 5, 8, 12, 4, 16, 2, 14, 10, 18, 6];
+        const holes = sis.map((strokeIndex, i) => ({ number: i + 1, par: i % 6 === 2 ? 3 : i % 6 === 3 ? 5 : 4, strokeIndex }));
+        await api.saveCourse({
+          name,
+          location: 'Custom',
+          tees: [{ id: 'yellow', name: 'Yellow / Medal', colour: 'yellow', slopeRating: Number(slope), courseRating: Number(cr), par: Number(par), holes }],
+        });
+        onSaved();
+      }}>Save custom course</button>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="/start" element={<StartRoundPage />} />
+      <Route path="/e/:code/join" element={<JoinPage />} />
+      <Route path="/e/:code/scorecard" element={<ScorecardPage />} />
+      <Route path="/e/:code/leaderboard" element={<LeaderboardPage />} />
+      <Route path="/e/:code/groups" element={<GroupsPage />} />
+      <Route path="/e/:code/handicaps" element={<HandicapsPage />} />
+      <Route path="/e/:code/organiser" element={<OrganiserPage />} />
+      <Route path="/e/:code" element={<Navigate to="scorecard" replace />} />
+    </Routes>
+  );
+}

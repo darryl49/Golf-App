@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: foremat
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_PATH
+        value: /var/data/foremat.db
+    disk:
+      name: foremat-data
+      mountPath: /var/data
+      sizeGB: 1

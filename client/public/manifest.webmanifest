@@ -1,0 +1,17 @@
+{
+  "name": "FOREmat",
+  "short_name": "FOREmat",
+  "description": "Every score. Every format.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#EDF2EA",
+  "theme_color": "#D9380F",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
