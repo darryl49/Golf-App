@@ -1,0 +1,62 @@
+const SESSION_KEY = 'foremat.session';
+
+export function loadSession() {
+  try {
+    return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session) {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+
+export function clearSession() {
+  localStorage.removeItem(SESSION_KEY);
+}
+
+async function request(path, options = {}) {
+  const session = loadSession();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  if (session?.organiserToken) headers['x-organiser-token'] = session.organiserToken;
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Request failed');
+  }
+  return data;
+}
+
+export const api = {
+  health: () => request('/api/health'),
+  courses: () => request('/api/courses'),
+  quickFormats: () => request('/api/formats/quick'),
+  parseFormat: (text) => request('/api/formats/parse', { method: 'POST', body: JSON.stringify({ text }) }),
+  demo: () => request('/api/demo', { method: 'POST' }),
+  createEvent: (body) => request('/api/events', { method: 'POST', body: JSON.stringify(body) }),
+  unlockOrganiser: (code, pin) => request(`/api/events/${code}/organiser`, { method: 'POST', body: JSON.stringify({ pin }) }),
+  event: (code, { roundId, groupId } = {}) => {
+    const params = new URLSearchParams();
+    if (roundId) params.set('roundId', roundId);
+    if (groupId) params.set('groupId', groupId);
+    const q = params.toString();
+    return request(`/api/events/${code}${q ? `?${q}` : ''}`);
+  },
+  leaderboard: (code, roundId) => request(`/api/events/${code}/leaderboard${roundId ? `?roundId=${roundId}` : ''}`),
+  handicaps: (code, roundId) => request(`/api/events/${code}/handicaps${roundId ? `?roundId=${roundId}` : ''}`),
+  saveScores: (code, body) => request(`/api/events/${code}/scores`, { method: 'POST', body: JSON.stringify(body) }),
+  applyFormat: (code, body) => request(`/api/events/${code}/format`, { method: 'PUT', body: JSON.stringify(body) }),
+  savePreset: (code, body) => request(`/api/events/${code}/presets`, { method: 'POST', body: JSON.stringify(body) }),
+  setup: (code, body) => request(`/api/events/${code}/setup`, { method: 'PUT', body: JSON.stringify(body) }),
+  addPlayer: (code, body) => request(`/api/events/${code}/players`, { method: 'POST', body: JSON.stringify(body) }),
+  updatePlayer: (code, playerId, body) => request(`/api/events/${code}/players/${playerId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  autoGroups: (code, roundId) => request(`/api/events/${code}/groups/auto`, { method: 'POST', body: JSON.stringify({ roundId }) }),
+  saveGroups: (code, body) => request(`/api/events/${code}/groups`, { method: 'PUT', body: JSON.stringify(body) }),
+  reveal: (code, pin) => request(`/api/events/${code}/reveal`, { method: 'POST', body: JSON.stringify({ pin }) }),
+  addRound: (code, body) => request(`/api/events/${code}/rounds`, { method: 'POST', body: JSON.stringify(body) }),
+  saveCourse: (body) => request('/api/courses', { method: 'POST', body: JSON.stringify(body) }),
+};

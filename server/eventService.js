@@ -1,0 +1,246 @@
+import { findTee } from './data/courses.js';
+import { parseJson } from './db.js';
+import {
+  computePlayerHandicaps,
+  recommendedAllowance,
+  shotMap,
+} from './scoring/handicap.js';
+import { attachTeamHandicaps, publicLeaderboard, scoreRound } from './scoring/engine.js';
+import { defaultFormat } from './scoring/parser.js';
+
+export function listCourses(db) {
+  return db.prepare('SELECT * FROM courses ORDER BY custom ASC, name ASC').all().map((row) => ({
+    id: row.id,
+    name: row.name,
+    location: row.location,
+    custom: Boolean(row.custom),
+    tees: parseJson(row.tees_json, []),
+  }));
+}
+
+export function getCourse(db, courseId) {
+  const row = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    location: row.location,
+    custom: Boolean(row.custom),
+    tees: parseJson(row.tees_json, []),
+  };
+}
+
+export function getEventByCode(db, code) {
+  return db.prepare('SELECT * FROM events WHERE upper(code) = upper(?)').get(String(code || '').trim());
+}
+
+export function getRound(db, roundId) {
+  return db.prepare('SELECT * FROM rounds WHERE id = ?').get(roundId);
+}
+
+function loadPlayers(db, eventId) {
+  return db.prepare('SELECT * FROM players WHERE event_id = ? ORDER BY name ASC').all(eventId).map((p) => ({
+    id: p.id,
+    eventId: p.event_id,
+    name: p.name,
+    handicapIndex: p.handicap_index,
+    isGhost: Boolean(p.is_ghost),
+    ghostRule: p.ghost_rule,
+    ghostSourcePlayerId: p.ghost_source_player_id,
+  }));
+}
+
+function loadGroups(db, roundId) {
+  return db.prepare('SELECT * FROM groups WHERE round_id = ? ORDER BY sort_order ASC').all(roundId).map((g) => ({
+    id: g.id,
+    roundId: g.round_id,
+    name: g.name,
+    sortOrder: g.sort_order,
+    playerIds: parseJson(g.player_ids_json, []),
+  }));
+}
+
+function loadScores(db, roundId) {
+  return db.prepare('SELECT * FROM scores WHERE round_id = ?').all(roundId).map((s) => ({
+    roundId: s.round_id,
+    groupId: s.group_id,
+    playerId: s.player_id,
+    hole: s.hole,
+    gross: s.gross,
+    driveUsed: Boolean(s.drive_used),
+  }));
+}
+
+function loadTeamHoles(db, roundId) {
+  return db.prepare('SELECT * FROM team_holes WHERE round_id = ?').all(roundId).map((s) => ({
+    roundId: s.round_id,
+    groupId: s.group_id,
+    hole: s.hole,
+    gross: s.gross,
+    drivePlayerId: s.drive_player_id,
+  }));
+}
+
+export function hydrateRound(db, event, round) {
+  const format = parseJson(round.format_json, defaultFormat());
+  const course = getCourse(db, round.course_id);
+  const tee = findTee(course, round.tee_id);
+  const allowance = format.allowancePercent ?? recommendedAllowance(format);
+  const players = loadPlayers(db, event.id).map((player) => {
+    const hcps = tee
+      ? computePlayerHandicaps({
+          handicapIndex: player.handicapIndex,
+          slopeRating: tee.slopeRating,
+          courseRating: tee.courseRating,
+          par: tee.par,
+          allowancePercent: allowance,
+        })
+      : { courseHandicap: 0, playingHandicap: 0, allowancePercent: allowance };
+    return {
+      ...player,
+      ...hcps,
+      shots: tee ? shotMap(hcps.playingHandicap, tee.holes) : [],
+    };
+  });
+  let groups = loadGroups(db, round.id);
+  groups = attachTeamHandicaps(groups, players, format);
+  const scores = loadScores(db, round.id);
+  const teamHoles = loadTeamHoles(db, round.id);
+  return { format, course, tee, players, groups, scores, teamHoles, allowance };
+}
+
+export function scoreEventRound(db, event, round, { revealOverride } = {}) {
+  const hydrated = hydrateRound(db, event, round);
+  const revealed = revealOverride ?? Boolean(event.revealed);
+  const scored = scoreRound({
+    format: hydrated.format,
+    holes: hydrated.tee?.holes || [],
+    players: hydrated.players,
+    groups: hydrated.groups,
+    scores: hydrated.scores,
+    teamHoles: hydrated.teamHoles,
+    maxHole: 18,
+    blackoutAfterHole: event.blackout_after_hole,
+    revealed,
+  });
+  return { ...hydrated, scored };
+}
+
+function stripLockedScores(scores, teamHoles, { viewerGroupId, organiser, revealed, blackoutAfterHole }) {
+  if (revealed || !blackoutAfterHole || organiser) {
+    return { scores, teamHoles };
+  }
+  return {
+    scores: scores.filter((s) => s.hole <= blackoutAfterHole || s.groupId === viewerGroupId),
+    teamHoles: teamHoles.filter((s) => s.hole <= blackoutAfterHole || s.groupId === viewerGroupId),
+  };
+}
+
+export function buildEventPayload(db, event, options = {}) {
+  const {
+    roundId,
+    viewerGroupId = null,
+    organiser = false,
+  } = options;
+
+  const rounds = db.prepare('SELECT * FROM rounds WHERE event_id = ? ORDER BY round_number ASC').all(event.id);
+  const currentRound = rounds.find((r) => r.id === (roundId || event.current_round_id)) || rounds[0];
+  const { format, course, tee, players, groups, scores, teamHoles, scored } = scoreEventRound(db, event, currentRound);
+  const visible = stripLockedScores(scores, teamHoles, {
+    viewerGroupId,
+    organiser,
+    revealed: Boolean(event.revealed),
+    blackoutAfterHole: event.blackout_after_hole,
+  });
+
+  const leaderboard = publicLeaderboard(scored);
+  const tripStandings = event.kind === 'trip'
+    ? buildTripStandings(db, event, rounds)
+    : null;
+
+  const presets = db.prepare('SELECT * FROM presets WHERE event_id = ? OR event_id IS NULL ORDER BY name ASC').all(event.id).map((p) => ({
+    id: p.id,
+    name: p.name,
+    formatText: p.format_text,
+    format: parseJson(p.format_json, {}),
+  }));
+
+  return {
+    event: {
+      id: event.id,
+      code: event.code,
+      name: event.name,
+      kind: event.kind,
+      blackoutAfterHole: event.blackout_after_hole,
+      revealed: Boolean(event.revealed),
+      currentRoundId: currentRound.id,
+    },
+    rounds: rounds.map((r) => ({
+      id: r.id,
+      name: r.name,
+      roundNumber: r.round_number,
+      courseId: r.course_id,
+      teeId: r.tee_id,
+      formatText: r.format_text,
+      format: parseJson(r.format_json, {}),
+    })),
+    round: {
+      id: currentRound.id,
+      name: currentRound.name,
+      roundNumber: currentRound.round_number,
+      courseId: currentRound.course_id,
+      teeId: currentRound.tee_id,
+      formatText: currentRound.format_text,
+      format,
+    },
+    course,
+    tee,
+    players,
+    groups: groups.map((g) => ({
+      ...g,
+      thru: scored.groups.find((sg) => sg.groupId === g.id)?.thru
+        ?? Math.max(0, ...g.playerIds.map((pid) => scored.entries.find((e) => e.id === pid)?.thru || 0)),
+      locked: scored.groups.find((sg) => sg.groupId === g.id)?.locked || false,
+      statusLabel: scored.groups.find((sg) => sg.groupId === g.id)?.statusLabel,
+      driveTracker: scored.groups.find((sg) => sg.groupId === g.id)?.driveTracker || [],
+    })),
+    scores: visible.scores,
+    teamHoles: visible.teamHoles,
+    leaderboard,
+    tripStandings,
+    presets,
+    organiser: organiser
+      ? {
+          pinHint: 'Organiser PIN required to change setup or reveal the leaderboard.',
+        }
+      : undefined,
+  };
+}
+
+function buildTripStandings(db, event, rounds) {
+  return rounds.map((round) => {
+    const { scored, format } = scoreEventRound(db, event, round);
+    return {
+      roundId: round.id,
+      name: round.name,
+      lowestWins: Boolean(format.lowestWins),
+      entries: scored.entries.slice(0, 5).map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        total: entry.total,
+        thru: entry.thru,
+        position: entry.position,
+      })),
+    };
+  });
+}
+
+export function uniqueJoinCode(db) {
+  for (let i = 0; i < 20; i += 1) {
+    const n = 100 + Math.floor(Math.random() * 900);
+    const code = `PAR-${n}`;
+    const exists = db.prepare('SELECT 1 FROM events WHERE code = ?').get(code);
+    if (!exists) return code;
+  }
+  return `PAR-${Date.now().toString().slice(-3)}`;
+}

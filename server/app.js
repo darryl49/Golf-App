@@ -1,0 +1,470 @@
+import express from 'express';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { COURSES } from './data/courses.js';
+import { createDemoTrip, DEMO_CODE, DEMO_PIN, ensureDemoTrip } from './demo.js';
+import {
+  buildEventPayload,
+  getCourse,
+  getEventByCode,
+  getRound,
+  listCourses,
+  scoreEventRound,
+  uniqueJoinCode,
+} from './eventService.js';
+import { id, organiserPin, token } from './ids.js';
+import { defaultFormat, parseFormat, QUICK_FORMATS } from './scoring/parser.js';
+import { publicLeaderboard } from './scoring/engine.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function requireEvent(db, req, res) {
+  const event = getEventByCode(db, req.params.code);
+  if (!event) {
+    res.status(404).json({ error: 'No society found for that code.' });
+    return null;
+  }
+  return event;
+}
+
+function isOrganiser(event, req) {
+  const header = req.get('x-organiser-token') || req.body?.organiserToken || req.query?.organiserToken;
+  const pin = req.get('x-organiser-pin') || req.body?.pin;
+  return header === event.organiser_token || (pin && String(pin) === String(event.organiser_pin));
+}
+
+function requireOrganiser(event, req, res) {
+  if (!isOrganiser(event, req)) {
+    res.status(403).json({ error: 'Organiser PIN required.' });
+    return false;
+  }
+  return true;
+}
+
+export function createApp(db) {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, app: 'FOREmat', time: new Date().toISOString() });
+  });
+
+  app.get('/api/courses', (_req, res) => {
+    res.json({ courses: listCourses(db) });
+  });
+
+  app.get('/api/formats/quick', (_req, res) => {
+    res.json({ formats: QUICK_FORMATS });
+  });
+
+  app.post('/api/formats/parse', (req, res) => {
+    const format = parseFormat(req.body?.text || '');
+    res.json({ format });
+  });
+
+  app.post('/api/demo', (_req, res) => {
+    const event = createDemoTrip(db);
+    res.json({
+      code: event.code,
+      pin: DEMO_PIN,
+      name: event.name,
+    });
+  });
+
+  app.get('/api/demo', (_req, res) => {
+    const event = ensureDemoTrip(db);
+    res.json({ code: event.code, pin: DEMO_PIN, name: event.name });
+  });
+
+  app.post('/api/events', (req, res) => {
+    const name = String(req.body?.name || 'Society Day').trim();
+    const kind = req.body?.kind === 'trip' ? 'trip' : 'day';
+    const pin = String(req.body?.pin || organiserPin());
+    const courseId = req.body?.courseId || COURSES[0].id;
+    const teeId = req.body?.teeId || 'yellow';
+    const format = req.body?.formatText ? parseFormat(req.body.formatText) : defaultFormat();
+    const eventId = id('evt_');
+    const roundId = id('rnd_');
+    const code = uniqueJoinCode(db);
+    const organiserToken = token();
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO events (id, code, name, kind, organiser_pin, organiser_token, blackout_after_hole, revealed, current_round_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+    `).run(eventId, code, name, kind, pin, organiserToken, req.body?.blackoutAfterHole ?? 15, roundId, now);
+
+    db.prepare(`
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?)
+    `).run(roundId, eventId, kind === 'trip' ? 'Round 1' : 'Society Round', courseId, teeId, JSON.stringify(format), format.sourceText);
+
+    if (kind === 'trip' && Number(req.body?.rounds) > 1) {
+      const total = Math.min(6, Number(req.body.rounds));
+      for (let n = 2; n <= total; n += 1) {
+        db.prepare(`
+          INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(id('rnd_'), eventId, `Round ${n}`, n, courseId, teeId, JSON.stringify(format), format.sourceText);
+      }
+    }
+
+    res.json({ code, pin, organiserToken, eventId, roundId });
+  });
+
+  app.post('/api/events/:code/organiser', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (String(req.body?.pin || '') !== String(event.organiser_pin)) {
+      res.status(403).json({ error: 'That Organiser PIN is not correct.' });
+      return;
+    }
+    res.json({ organiserToken: event.organiser_token, code: event.code });
+  });
+
+  app.get('/api/events/:code', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    const payload = buildEventPayload(db, event, {
+      roundId: req.query.roundId,
+      viewerGroupId: req.query.groupId || null,
+      organiser: isOrganiser(event, req),
+    });
+    res.json(payload);
+  });
+
+  app.get('/api/events/:code/leaderboard', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    const rounds = db.prepare('SELECT * FROM rounds WHERE event_id = ? ORDER BY round_number').all(event.id);
+    const round = rounds.find((r) => r.id === (req.query.roundId || event.current_round_id)) || rounds[0];
+    const { scored } = scoreEventRound(db, event, round);
+    const board = publicLeaderboard(scored);
+
+    const leaked = [];
+    if (!event.revealed && event.blackout_after_hole) {
+      for (const group of board.groups) {
+        for (const hole of group.holes || []) {
+          const holeNo = hole.hole || hole.number;
+          if (holeNo > event.blackout_after_hole) leaked.push(holeNo);
+        }
+      }
+    }
+
+    res.json({
+      ...board,
+      code: event.code,
+      roundId: round.id,
+      leakGuard: leaked.length === 0,
+    });
+  });
+
+  app.get('/api/events/:code/handicaps', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    const payload = buildEventPayload(db, event, { roundId: req.query.roundId, organiser: isOrganiser(event, req) });
+    res.json({
+      course: payload.course,
+      tee: payload.tee,
+      format: payload.round.format,
+      players: payload.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        handicapIndex: p.handicapIndex,
+        courseHandicap: p.courseHandicap,
+        playingHandicap: p.playingHandicap,
+        allowancePercent: p.allowancePercent,
+        isGhost: p.isGhost,
+        shots: p.shots,
+      })),
+      groups: payload.groups,
+    });
+  });
+
+  app.post('/api/events/:code/scores', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    const roundId = req.body?.roundId || event.current_round_id;
+    const round = getRound(db, roundId);
+    if (!round || round.event_id !== event.id) {
+      res.status(400).json({ error: 'Round not found.' });
+      return;
+    }
+    const groupId = req.body?.groupId;
+    const hole = Number(req.body?.hole);
+    if (!groupId || !hole || hole < 1 || hole > 18) {
+      res.status(400).json({ error: 'Group and hole are required.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const format = JSON.parse(round.format_json);
+
+    if (format.family === 'scramble') {
+      db.prepare(`
+        INSERT INTO team_holes (round_id, group_id, hole, gross, drive_player_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(round_id, group_id, hole) DO UPDATE SET
+          gross = excluded.gross,
+          drive_player_id = excluded.drive_player_id,
+          updated_at = excluded.updated_at
+      `).run(roundId, groupId, hole, req.body?.teamGross ?? null, req.body?.drivePlayerId || null, now);
+
+      if (req.body?.drivePlayerId) {
+        const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
+        const playerIds = JSON.parse(group.player_ids_json);
+        for (const pid of playerIds) {
+          db.prepare(`
+            INSERT INTO scores (round_id, group_id, player_id, hole, gross, drive_used, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(round_id, player_id, hole) DO UPDATE SET
+              drive_used = excluded.drive_used,
+              group_id = excluded.group_id,
+              updated_at = excluded.updated_at
+          `).run(roundId, groupId, pid, hole, req.body?.teamGross ?? null, pid === req.body.drivePlayerId ? 1 : 0, now);
+        }
+      }
+    } else {
+      const entries = Array.isArray(req.body?.scores) ? req.body.scores : [];
+      const drivePlayerId = req.body?.drivePlayerId || null;
+      const upsert = db.prepare(`
+        INSERT INTO scores (round_id, group_id, player_id, hole, gross, drive_used, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(round_id, player_id, hole) DO UPDATE SET
+          gross = excluded.gross,
+          drive_used = excluded.drive_used,
+          group_id = excluded.group_id,
+          updated_at = excluded.updated_at
+      `);
+      const tx = db.transaction(() => {
+        for (const entry of entries) {
+          upsert.run(
+            roundId,
+            groupId,
+            entry.playerId,
+            hole,
+            entry.gross == null ? null : Number(entry.gross),
+            drivePlayerId ? (entry.playerId === drivePlayerId ? 1 : 0) : (entry.driveUsed ? 1 : 0),
+            now,
+          );
+        }
+      });
+      tx();
+    }
+
+    const payload = buildEventPayload(db, getEventByCode(db, event.code), {
+      roundId,
+      viewerGroupId: groupId,
+      organiser: isOrganiser(event, req),
+    });
+    res.json(payload);
+  });
+
+  app.post('/api/events/:code/format/parse', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    res.json({ format: parseFormat(req.body?.text || '') });
+  });
+
+  app.put('/api/events/:code/format', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const roundId = req.body?.roundId || event.current_round_id;
+    const format = req.body?.format || parseFormat(req.body?.text || '');
+    db.prepare('UPDATE rounds SET format_json = ?, format_text = ? WHERE id = ? AND event_id = ?')
+      .run(JSON.stringify(format), format.sourceText || req.body?.text || '', roundId, event.id);
+    res.json(buildEventPayload(db, event, { roundId, organiser: true }));
+  });
+
+  app.post('/api/events/:code/presets', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const format = req.body?.format || parseFormat(req.body?.text || '');
+    const presetId = id('pre_');
+    db.prepare('INSERT INTO presets (id, event_id, name, format_text, format_json) VALUES (?, ?, ?, ?, ?)')
+      .run(presetId, event.id, req.body?.name || format.name, format.sourceText, JSON.stringify(format));
+    res.json({ id: presetId, format });
+  });
+
+  app.put('/api/events/:code/setup', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const roundId = req.body?.roundId || event.current_round_id;
+
+    if (req.body?.blackoutAfterHole !== undefined) {
+      const value = req.body.blackoutAfterHole === null || req.body.blackoutAfterHole === 'off'
+        ? null
+        : Number(req.body.blackoutAfterHole);
+      db.prepare('UPDATE events SET blackout_after_hole = ?, revealed = 0 WHERE id = ?').run(value, event.id);
+    }
+    if (req.body?.currentRoundId) {
+      db.prepare('UPDATE events SET current_round_id = ? WHERE id = ?').run(req.body.currentRoundId, event.id);
+    }
+    if (req.body?.courseId || req.body?.teeId) {
+      const round = getRound(db, roundId);
+      db.prepare('UPDATE rounds SET course_id = ?, tee_id = ? WHERE id = ?')
+        .run(req.body.courseId || round.course_id, req.body.teeId || round.tee_id, roundId);
+    }
+    if (req.body?.name) {
+      db.prepare('UPDATE events SET name = ? WHERE id = ?').run(String(req.body.name), event.id);
+    }
+
+    const fresh = getEventByCode(db, event.code);
+    res.json(buildEventPayload(db, fresh, { roundId, organiser: true }));
+  });
+
+  app.post('/api/events/:code/players', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const playerId = id('pl_');
+    db.prepare(`
+      INSERT INTO players (id, event_id, name, handicap_index, is_ghost, ghost_rule, ghost_source_player_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      playerId,
+      event.id,
+      String(req.body?.name || 'Player').trim(),
+      Number(req.body?.handicapIndex ?? 18),
+      req.body?.isGhost ? 1 : 0,
+      req.body?.ghostRule || null,
+      req.body?.ghostSourcePlayerId || null,
+    );
+    res.json(buildEventPayload(db, event, { organiser: true }));
+  });
+
+  app.put('/api/events/:code/players/:playerId', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const current = db.prepare('SELECT * FROM players WHERE id = ? AND event_id = ?').get(req.params.playerId, event.id);
+    if (!current) {
+      res.status(404).json({ error: 'Player not found.' });
+      return;
+    }
+    db.prepare(`
+      UPDATE players SET name = ?, handicap_index = ?, is_ghost = ?, ghost_rule = ?, ghost_source_player_id = ?
+      WHERE id = ?
+    `).run(
+      req.body?.name ?? current.name,
+      req.body?.handicapIndex ?? current.handicap_index,
+      req.body?.isGhost == null ? current.is_ghost : (req.body.isGhost ? 1 : 0),
+      req.body?.ghostRule ?? current.ghost_rule,
+      req.body?.ghostSourcePlayerId ?? current.ghost_source_player_id,
+      current.id,
+    );
+    res.json(buildEventPayload(db, event, { organiser: true }));
+  });
+
+  app.put('/api/events/:code/groups', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const roundId = req.body?.roundId || event.current_round_id;
+    const groups = Array.isArray(req.body?.groups) ? req.body.groups : [];
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM groups WHERE round_id = ?').run(roundId);
+      groups.forEach((g, index) => {
+        db.prepare('INSERT INTO groups (id, round_id, name, sort_order, player_ids_json) VALUES (?, ?, ?, ?, ?)')
+          .run(g.id || id('grp_'), roundId, g.name || `Fourball ${index + 1}`, index + 1, JSON.stringify(g.playerIds || []));
+      });
+    });
+    tx();
+    res.json(buildEventPayload(db, event, { roundId, organiser: true }));
+  });
+
+  app.post('/api/events/:code/groups/auto', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const roundId = req.body?.roundId || event.current_round_id;
+    const players = db.prepare('SELECT id FROM players WHERE event_id = ? ORDER BY name').all(event.id);
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM groups WHERE round_id = ?').run(roundId);
+      for (let i = 0; i < players.length; i += 4) {
+        const slice = players.slice(i, i + 4).map((p) => p.id);
+        db.prepare('INSERT INTO groups (id, round_id, name, sort_order, player_ids_json) VALUES (?, ?, ?, ?, ?)')
+          .run(id('grp_'), roundId, `Fourball ${Math.floor(i / 4) + 1}`, Math.floor(i / 4) + 1, JSON.stringify(slice));
+      }
+    });
+    tx();
+    res.json(buildEventPayload(db, event, { roundId, organiser: true }));
+  });
+
+  app.post('/api/events/:code/reveal', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    db.prepare('UPDATE events SET revealed = 1 WHERE id = ?').run(event.id);
+    const fresh = getEventByCode(db, event.code);
+    res.json(buildEventPayload(db, fresh, { organiser: true, roundId: req.body?.roundId }));
+  });
+
+  app.post('/api/events/:code/rounds', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    const count = db.prepare('SELECT COUNT(*) AS n FROM rounds WHERE event_id = ?').get(event.id).n;
+    const format = req.body?.formatText ? parseFormat(req.body.formatText) : defaultFormat();
+    const roundId = id('rnd_');
+    db.prepare(`
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      roundId,
+      event.id,
+      req.body?.name || `Round ${count + 1}`,
+      count + 1,
+      req.body?.courseId || 'belfry-brabazon',
+      req.body?.teeId || 'yellow',
+      JSON.stringify(format),
+      format.sourceText,
+    );
+    db.prepare('UPDATE events SET kind = ?, current_round_id = ? WHERE id = ?').run('trip', roundId, event.id);
+    res.json(buildEventPayload(db, getEventByCode(db, event.code), { roundId, organiser: true }));
+  });
+
+  app.post('/api/courses', (req, res) => {
+    const courseId = req.body?.id || id('crs_');
+    const tees = req.body?.tees || [];
+    db.prepare(`
+      INSERT INTO courses (id, name, location, custom, tees_json)
+      VALUES (?, ?, ?, 1, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, location = excluded.location, tees_json = excluded.tees_json, custom = 1
+    `).run(courseId, req.body?.name || 'Custom course', req.body?.location || '', JSON.stringify(tees));
+    res.json({ course: getCourse(db, courseId) });
+  });
+
+  app.put('/api/courses/:courseId', (req, res) => {
+    const existing = getCourse(db, req.params.courseId);
+    if (!existing) {
+      res.status(404).json({ error: 'Course not found.' });
+      return;
+    }
+    db.prepare('UPDATE courses SET name = ?, location = ?, tees_json = ?, custom = 1 WHERE id = ?')
+      .run(req.body?.name || existing.name, req.body?.location ?? existing.location, JSON.stringify(req.body?.tees || existing.tees), existing.id);
+    res.json({ course: getCourse(db, existing.id) });
+  });
+
+  const dist = path.resolve(__dirname, '..', 'dist');
+  if (fs.existsSync(dist)) {
+    app.use(express.static(dist));
+    app.use((req, res, next) => {
+      if (req.path.startsWith('/api')) return next();
+      res.sendFile(path.join(dist, 'index.html'));
+    });
+  }
+
+  app.use((err, _req, res, _next) => {
+    console.error(err);
+    res.status(500).json({ error: 'Something went wrong on the server.' });
+  });
+
+  return app;
+}
+
+export { DEMO_CODE, DEMO_PIN };

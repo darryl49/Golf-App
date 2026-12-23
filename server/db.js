@@ -1,0 +1,132 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { COURSES } from './data/courses.js';
+
+export function resolveDatabasePath() {
+  if (process.env.DATABASE_PATH) return process.env.DATABASE_PATH;
+  return path.resolve(process.cwd(), 'data', 'foremat.db');
+}
+
+export function openDatabase(databasePath = resolveDatabasePath()) {
+  const dir = path.dirname(databasePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new Database(databasePath);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  migrate(db);
+  seedCourses(db);
+  return db;
+}
+
+function migrate(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS courses (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      location TEXT,
+      custom INTEGER NOT NULL DEFAULT 0,
+      tees_json TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS events (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      organiser_pin TEXT NOT NULL,
+      organiser_token TEXT NOT NULL,
+      blackout_after_hole INTEGER,
+      revealed INTEGER NOT NULL DEFAULT 0,
+      current_round_id TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS rounds (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      round_number INTEGER NOT NULL,
+      course_id TEXT,
+      tee_id TEXT,
+      format_json TEXT NOT NULL,
+      format_text TEXT,
+      FOREIGN KEY (event_id) REFERENCES events(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS players (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      handicap_index REAL NOT NULL,
+      is_ghost INTEGER NOT NULL DEFAULT 0,
+      ghost_rule TEXT,
+      ghost_source_player_id TEXT,
+      FOREIGN KEY (event_id) REFERENCES events(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS groups (
+      id TEXT PRIMARY KEY,
+      round_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL,
+      player_ids_json TEXT NOT NULL,
+      FOREIGN KEY (round_id) REFERENCES rounds(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS scores (
+      round_id TEXT NOT NULL,
+      group_id TEXT NOT NULL,
+      player_id TEXT NOT NULL,
+      hole INTEGER NOT NULL,
+      gross INTEGER,
+      drive_used INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (round_id, player_id, hole)
+    );
+
+    CREATE TABLE IF NOT EXISTS team_holes (
+      round_id TEXT NOT NULL,
+      group_id TEXT NOT NULL,
+      hole INTEGER NOT NULL,
+      gross INTEGER,
+      drive_player_id TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (round_id, group_id, hole)
+    );
+
+    CREATE TABLE IF NOT EXISTS presets (
+      id TEXT PRIMARY KEY,
+      event_id TEXT,
+      name TEXT NOT NULL,
+      format_text TEXT,
+      format_json TEXT NOT NULL
+    );
+  `);
+}
+
+function seedCourses(db) {
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO courses (id, name, location, custom, tees_json)
+    VALUES (@id, @name, @location, 0, @tees_json)
+  `);
+  const tx = db.transaction(() => {
+    for (const course of COURSES) {
+      insert.run({
+        id: course.id,
+        name: course.name,
+        location: course.location,
+        tees_json: JSON.stringify(course.tees),
+      });
+    }
+  });
+  tx();
+}
+
+export function parseJson(value, fallback) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}

@@ -1,1 +1,53 @@
-# Golf-App
+# FOREmat
+
+**FOREmat** is a mobile-first scoring app for golf societies, groups and golf trips. Every score. Every format. Players join with a short code such as `PAR-482`, pick their fourball, and enter gross scores. The Organiser handles handicaps, slope, allowances and the weekly format.
+
+UK English throughout: Organiser, Fourball, Handicap, Stableford.
+
+## What it does
+
+- Weekly Format Feeder: paste a plain-English society format and confirm the live “How this round will score” preview.
+- Formats: Stableford, Shambles, Vegas Pairs, Texas Scramble, Waltz / Cha-Cha-Cha, Yellow Ball, Multiplier, 6-6-6, Strokeplay / Medal, plus par-3 all-count rules.
+- WHS handicaps from Handicap Index, Slope Rating and Course Rating, with shots by Stroke Index.
+- Live multi-group leaderboards with closing-holes blackout (default after hole 15), enforced on the server.
+- Demo trip: two rounds, five fourballs, Shambles then Vegas Pairs.
+
+## Local development
+
+```bash
+npm install
+npm run dev
+```
+
+The API listens on port 3000. The Vite client runs on port 5173 and proxies `/api`.
+
+If `DATABASE_PATH` is not set, SQLite is stored at `./data/foremat.db`.
+
+```bash
+npm test
+npm run build
+npm start
+```
+
+Production serves the built frontend and the API from the same Node process on `0.0.0.0` and `PORT` (default 3000).
+
+## Deploy on Render
+
+1. Push this repository to GitHub.
+2. In Render, choose **New > Blueprint** and select the repo.
+3. Render reads `render.yaml` and creates one Web Service (Node 22) with:
+   - `buildCommand`: `npm install && npm run build`
+   - `startCommand`: `npm start`
+   - `healthCheckPath`: `/api/health`
+   - a persistent disk mounted at `/var/data`
+   - `DATABASE_PATH=/var/data/foremat.db`
+4. Open the service URL. Tap **Try Demo Trip: Shambles + Vegas**. The demo join code is `PAR-482` and the Organiser PIN is `2468`.
+
+The persistent disk keeps scores and events across deploys. Without the disk, Render’s filesystem is ephemeral.
+
+## Scoring notes
+
+- Course Handicap = `round(Handicap Index × (Slope / 113) + (Course Rating − Par))`
+- Playing Handicap = `round(Course Handicap × allowance %)`
+- Vegas Pairs combine each pair’s two hole scores low-digit-first (`4` and `5` = `45`). A birdie or eagle flips the opposing pair. Lowest cumulative total wins.
+- Shambles uses a live drive tracker (`3/3 ✓`) and highlights the best Stableford scores that count on each hole.
