@@ -366,3 +366,41 @@ textarea { min-height: 96px; resize: vertical; }
 
 .preview li { margin: 0 0 6px; }
 .sticky-bottom { margin-top: auto; padding-top: 16px; }
+
+.pill-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.rule-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 6px 0 8px;
+}
+.rule-controls h3 { margin: 0; }
+.preview { padding-top: 8px; }
+.preview h3 { margin: 0 0 8px; }
+.preview ul { margin: 0; padding-left: 18px; }
+.stepper {
+  display: grid;
+  grid-template-columns: 48px 1fr 48px;
+  align-items: center;
+  gap: 12px;
+}
+.stepper-value {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  font-weight: 800;
+  font-variation-settings: "wdth" 115;
+}
+.stepper-value input {
+  width: 96px;
+  text-align: center;
+  font-weight: 800;
+  appearance: textfield;
+}
+.stepper-value input::-webkit-outer-spin-button,
+.stepper-value input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}

@@ -76,8 +76,8 @@ export function createDemoTrip(db) {
     VALUES (?, ?, ?, 'trip', ?, ?, 15, 0, ?, ?)
   `);
   const insertRound = db.prepare(`
-    INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertPlayer = db.prepare(`
     INSERT INTO players (id, event_id, name, handicap_index, is_ghost, ghost_rule, ghost_source_player_id)
@@ -97,8 +97,8 @@ export function createDemoTrip(db) {
 
   const tx = db.transaction(() => {
     insertEvent.run(eventId, DEMO_CODE, 'FOREmat Demo Trip — Shambles + Vegas', DEMO_PIN, organiserToken, round1Id, now);
-    insertRound.run(round1Id, eventId, 'Round 1 — Shambles', 1, 'belfry-brabazon', 'yellow', JSON.stringify(shambles), shambles.sourceText);
-    insertRound.run(round2Id, eventId, 'Round 2 — Vegas Pairs', 2, 'woodhall-spa', 'yellow', JSON.stringify(vegas), vegas.sourceText);
+    insertRound.run(round1Id, eventId, 'Round 1 — Shambles', 1, 'belfry-brabazon', 'yellow', JSON.stringify(shambles), shambles.sourceText, shambles.allowancePercent, shambles.minDrives);
+    insertRound.run(round2Id, eventId, 'Round 2 — Vegas Pairs', 2, 'woodhall-spa', 'yellow', JSON.stringify(vegas), vegas.sourceText, vegas.allowancePercent, vegas.minDrives);
 
     PLAYERS.forEach((p) => {
       const pid = id('pl_');

@@ -94,8 +94,8 @@ function detectCompetition(text, family) {
 }
 
 function detectAllowance(text, family, competition) {
-  const pct = text.match(/(\d{2,3})\s*%/);
-  if (pct) return Number(pct[1]);
+  const pct = text.match(/(\d{1,3})\s*%/);
+  if (pct) return clampAllowance(Number(pct[1]));
   if (family === 'scramble') return 100;
   if (competition === 'singles') return 95;
   return 85;
@@ -119,10 +119,23 @@ function detectBestN(text, family, competition) {
 }
 
 function detectMinDrives(text, family) {
-  const drives = text.match(/(\d)\s*drives?/);
-  if (drives) return Number(drives[1]);
+  if (/\b(no minimum drives|drives?\s+off|minimum drives?\s+off|0\s*drives?)\b/.test(text)) return 0;
+  const drives = text.match(/(\d{1,2})\s*drives?/);
+  if (drives) return clampMinDrives(Number(drives[1]));
   if (family === 'shambles' || family === 'scramble') return 3;
   return 0;
+}
+
+export function clampAllowance(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+export function clampMinDrives(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(18, Math.round(n)));
 }
 
 function detectWaltzPattern(text) {
@@ -171,6 +184,7 @@ export function describeFormat(format) {
   lines.push(`${familyLabel(format.family)} · ${teamWord}`);
 
   if (format.family === 'vegas') {
+    lines.push(`Playing handicaps at ${format.allowancePercent}%.`);
     lines.push('Inside each fourball, Pair 1 (A & B) plays Pair 2 (C & D).');
     lines.push('Each pair combines two hole scores into a two-digit number, lowest digit first (4 & 5 = 45).');
     if (format.vegasFlip) {
@@ -181,10 +195,16 @@ export function describeFormat(format) {
   }
 
   if (format.family === 'scramble') {
-    lines.push(`Team handicap uses ${format.scrambleAllowances.join('% / ')}% from lowest to highest Course Handicap.`);
+    if (format.scrambleUseTeamSplit === false) {
+      lines.push(`Playing handicaps at ${format.allowancePercent}%. Team handicap is the average Playing Handicap.`);
+    } else {
+      lines.push(`Team handicap uses ${format.scrambleAllowances.join('% / ')}% from lowest to highest Course Handicap.`);
+    }
     lines.push('The fourball plays one team ball. Lowest net team score wins.');
     if (format.minDrives) {
       lines.push(`Each player must have at least ${format.minDrives} drives used.`);
+    } else {
+      lines.push('No minimum drives per player.');
     }
     return lines;
   }
@@ -201,6 +221,8 @@ export function describeFormat(format) {
     lines.push(`Best ${format.countBest} Stableford scores count on each hole.`);
     if (format.minDrives) {
       lines.push(`Minimum ${format.minDrives} drives each, tracked live.`);
+    } else {
+      lines.push('No minimum drives per player.');
     }
   } else if (format.family === 'waltz') {
     lines.push(`Best ${format.waltzPattern.join(', then ')} Stableford scores count across repeating three-hole cycles.`);
@@ -237,6 +259,7 @@ export function parseFormat(input) {
   const scrambleAllowances = family === 'scramble' ? detectScrambleAllowances(text, teamSize === 1 ? 4 : teamSize) : null;
   const requiresDrive = family === 'shambles' || family === 'scramble';
   const lowestWins = family === 'vegas' || family === 'strokeplay' || family === 'scramble';
+  const allowanceLocked = /(\d{1,3})\s*%/.test(text);
 
   const format = {
     family,
@@ -247,15 +270,17 @@ export function parseFormat(input) {
     teamSize: family === 'vegas' || family === 'sixes' ? 4 : (family === 'scramble' && teamSize === 1 ? 4 : teamSize),
     scoring: family === 'vegas' ? 'vegas' : family === 'strokeplay' || family === 'scramble' ? 'stroke' : 'stableford',
     allowancePercent,
-    allowanceLocked: /(\d{2,3})\s*%/.test(text),
+    allowanceLocked,
     countBest,
     minDrives,
+    minDrivesPerPlayer: minDrives,
     requiresDrive,
     par3AllCount,
     waltzPattern,
     vegasFlip,
     vegasUseNet: family === 'vegas' ? !/\bgross\b/.test(text) : false,
     scrambleAllowances,
+    scrambleUseTeamSplit: family === 'scramble' ? !allowanceLocked : false,
     yellowBall: family === 'yellow_ball',
     multiplier: family === 'multiplier',
     sixes: family === 'sixes',
@@ -268,9 +293,72 @@ export function parseFormat(input) {
     if (family === 'scramble') format.allowancePercent = 100;
   }
 
+  format.handicapAllowance = format.allowancePercent;
+  format.minDrivesPerPlayer = format.minDrives;
   format.preview = describeFormat(format);
   format.summary = format.preview.join(' ');
   return format;
+}
+
+export function applyFormatOverrides(format, overrides = {}) {
+  const next = { ...format };
+  const requestedSplit = overrides.scrambleUseTeamSplit;
+  const requestedAllowance = overrides.handicapAllowance ?? overrides.allowancePercent;
+  const requestedDrives = overrides.minDrivesPerPlayer ?? overrides.minDrives;
+
+  if (next.family === 'scramble' && requestedSplit === true) {
+    next.scrambleUseTeamSplit = true;
+    next.allowancePercent = 100;
+    next.allowanceLocked = false;
+  } else if (requestedAllowance != null && requestedAllowance !== '') {
+    const pct = clampAllowance(requestedAllowance);
+    if (pct != null) {
+      next.allowancePercent = pct;
+      next.allowanceLocked = true;
+      if (next.family === 'scramble') next.scrambleUseTeamSplit = false;
+    }
+  } else if (next.family === 'scramble' && requestedSplit === false) {
+    next.scrambleUseTeamSplit = false;
+    next.allowanceLocked = true;
+  }
+
+  if (requestedDrives != null && requestedDrives !== '') {
+    const drives = clampMinDrives(requestedDrives);
+    if (drives != null) next.minDrives = drives;
+  }
+
+  next.handicapAllowance = next.allowancePercent;
+  next.minDrivesPerPlayer = next.minDrives;
+  if (next.family !== 'scramble') next.scrambleUseTeamSplit = false;
+  next.preview = describeFormat(next);
+  next.summary = next.preview.join(' ');
+  return next;
+}
+
+export function formatFromRequest(body = {}) {
+  const text = String(body.text || body.formatText || '').trim();
+  let format;
+  if (text) {
+    format = parseFormat(text);
+  } else if (body.format?.family) {
+    format = { ...parseFormat(body.format.sourceText || body.format.name || ''), ...body.format };
+  } else {
+    format = defaultFormat();
+  }
+  return applyFormatOverrides(format, {
+    handicapAllowance: body.handicapAllowance,
+    allowancePercent: body.allowancePercent,
+    minDrivesPerPlayer: body.minDrivesPerPlayer,
+    minDrives: body.minDrives,
+    scrambleUseTeamSplit: body.scrambleUseTeamSplit,
+  });
+}
+
+export function roundOrganiserFields(format) {
+  return {
+    handicapAllowance: format.handicapAllowance ?? format.allowancePercent ?? null,
+    minDrivesPerPlayer: format.minDrivesPerPlayer ?? format.minDrives ?? 0,
+  };
 }
 
 export function defaultFormat() {

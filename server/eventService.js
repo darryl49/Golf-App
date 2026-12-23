@@ -6,7 +6,7 @@ import {
   shotMap,
 } from './scoring/handicap.js';
 import { attachTeamHandicaps, publicLeaderboard, scoreRound } from './scoring/engine.js';
-import { defaultFormat } from './scoring/parser.js';
+import { applyFormatOverrides, defaultFormat } from './scoring/parser.js';
 
 function courseFromRow(row) {
   if (!row) return null;
@@ -84,8 +84,45 @@ function loadTeamHoles(db, roundId) {
   }));
 }
 
+export function resolveRoundFormat(round) {
+  const stored = parseJson(round?.format_json, defaultFormat());
+  const overrides = {};
+  const allowance = round?.handicap_allowance ?? stored.handicapAllowance ?? stored.allowancePercent;
+  const minDrives = round?.min_drives_per_player ?? stored.minDrivesPerPlayer ?? stored.minDrives;
+  if (minDrives != null) overrides.minDrivesPerPlayer = minDrives;
+
+  if (stored.family === 'scramble') {
+    const useTeamSplit = stored.scrambleUseTeamSplit ?? !stored.allowanceLocked;
+    if (useTeamSplit) {
+      overrides.scrambleUseTeamSplit = true;
+    } else {
+      overrides.scrambleUseTeamSplit = false;
+      if (allowance != null) overrides.handicapAllowance = allowance;
+    }
+  } else if (allowance != null) {
+    overrides.handicapAllowance = allowance;
+  }
+
+  return applyFormatOverrides(stored, overrides);
+}
+
+export function persistRoundFormat(db, roundId, eventId, format) {
+  db.prepare(`
+    UPDATE rounds
+    SET format_json = ?, format_text = ?, handicap_allowance = ?, min_drives_per_player = ?
+    WHERE id = ? AND event_id = ?
+  `).run(
+    JSON.stringify(format),
+    format.sourceText || '',
+    format.handicapAllowance ?? format.allowancePercent ?? null,
+    format.minDrivesPerPlayer ?? format.minDrives ?? 0,
+    roundId,
+    eventId,
+  );
+}
+
 export function hydrateRound(db, event, round) {
-  const format = parseJson(round.format_json, defaultFormat());
+  const format = resolveRoundFormat(round);
   const course = getCourse(db, round.course_id);
   const tee = findTee(course, round.tee_id || defaultTeeId(course));
   const allowance = format.allowancePercent ?? recommendedAllowance(format);
@@ -185,7 +222,9 @@ export function buildEventPayload(db, event, options = {}) {
       courseId: r.course_id,
       teeId: r.tee_id,
       formatText: r.format_text,
-      format: parseJson(r.format_json, {}),
+      format: resolveRoundFormat(r),
+      handicapAllowance: r.handicap_allowance ?? parseJson(r.format_json, {}).allowancePercent ?? null,
+      minDrivesPerPlayer: r.min_drives_per_player ?? parseJson(r.format_json, {}).minDrives ?? 0,
     })),
     round: {
       id: currentRound.id,
@@ -195,6 +234,8 @@ export function buildEventPayload(db, event, options = {}) {
       teeId: currentRound.tee_id,
       formatText: currentRound.format_text,
       format,
+      handicapAllowance: currentRound.handicap_allowance ?? format.allowancePercent,
+      minDrivesPerPlayer: currentRound.min_drives_per_player ?? format.minDrives ?? 0,
     },
     course,
     tee,

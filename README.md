@@ -7,6 +7,7 @@ UK English throughout: Organiser, Fourball, Handicap, Stableford.
 ## What it does
 
 - Weekly Format Feeder: paste a plain-English society format and confirm the live “How this round will score” preview.
+- Organiser controls for handicap allowance on every format, plus minimum drives per player on Shambles and Scramble.
 - Formats: Stableford, Shambles, Vegas Pairs, Texas Scramble, Waltz / Cha-Cha-Cha, Yellow Ball, Multiplier, 6-6-6, Strokeplay / Medal, plus par-3 all-count rules.
 - WHS handicaps from Handicap Index, Slope Rating and Course Rating, with shots by Stroke Index.
 - Live multi-group leaderboards with closing-holes blackout (default after hole 15), enforced on the server.
@@ -49,7 +50,9 @@ The persistent disk keeps scores and events across deploys. Without the disk, Re
 ## Scoring notes
 
 - Course Handicap = `round(Handicap Index × (Slope / 113) + (Course Rating − Par))` using the selected tee’s Course Rating, Slope and Par
-- Playing Handicap = `round(Course Handicap × allowance %)`
+- Playing Handicap = `round(Course Handicap × allowance %)`. The Organiser can set that allowance on every format.
+- Texas Scramble keeps the WHS team split unless the Organiser overrides it with a flat allowance.
+- Shambles and Scramble can set a minimum drives-per-player quota, including Off.
 - Hole pars and Stroke Indexes come from the selected tee, including ladies’ cards where they differ
 - Vegas Pairs combine each pair’s two hole scores low-digit-first (`4` and `5` = `45`). A birdie or eagle flips the opposing pair. Lowest cumulative total wins.
 - Shambles uses a live drive tracker (`3/3 ✓`) and highlights the best Stableford scores that count on each hole.

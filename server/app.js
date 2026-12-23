@@ -11,10 +11,11 @@ import {
   getRound,
   listCourses,
   scoreEventRound,
+  persistRoundFormat,
   uniqueJoinCode,
 } from './eventService.js';
 import { id, organiserPin, token } from './ids.js';
-import { defaultFormat, parseFormat, QUICK_FORMATS } from './scoring/parser.js';
+import { defaultFormat, formatFromRequest, QUICK_FORMATS, roundOrganiserFields } from './scoring/parser.js';
 import { publicLeaderboard } from './scoring/engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -59,7 +60,7 @@ export function createApp(db) {
   });
 
   app.post('/api/formats/parse', (req, res) => {
-    const format = parseFormat(req.body?.text || '');
+    const format = formatFromRequest(req.body || {});
     res.json({ format });
   });
 
@@ -84,7 +85,10 @@ export function createApp(db) {
     const courseId = req.body?.courseId || COURSES[0].id;
     const course = getCourse(db, courseId);
     const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
-    const format = req.body?.formatText ? parseFormat(req.body.formatText) : defaultFormat();
+    const format = req.body?.formatText || req.body?.format || req.body?.handicapAllowance != null || req.body?.minDrivesPerPlayer != null
+      ? formatFromRequest(req.body)
+      : defaultFormat();
+    const organiserFields = roundOrganiserFields(format);
     const eventId = id('evt_');
     const roundId = id('rnd_');
     const code = uniqueJoinCode(db);
@@ -97,17 +101,17 @@ export function createApp(db) {
     `).run(eventId, code, name, kind, pin, organiserToken, req.body?.blackoutAfterHole ?? 15, roundId, now);
 
     db.prepare(`
-      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
-      VALUES (?, ?, ?, 1, ?, ?, ?, ?)
-    `).run(roundId, eventId, kind === 'trip' ? 'Round 1' : 'Society Round', courseId, teeId, JSON.stringify(format), format.sourceText);
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+    `).run(roundId, eventId, kind === 'trip' ? 'Round 1' : 'Society Round', courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer);
 
     if (kind === 'trip' && Number(req.body?.rounds) > 1) {
       const total = Math.min(6, Number(req.body.rounds));
       for (let n = 2; n <= total; n += 1) {
         db.prepare(`
-          INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id('rnd_'), eventId, `Round ${n}`, n, courseId, teeId, JSON.stringify(format), format.sourceText);
+          INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(id('rnd_'), eventId, `Round ${n}`, n, courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer);
       }
     }
 
@@ -265,7 +269,7 @@ export function createApp(db) {
   app.post('/api/events/:code/format/parse', (req, res) => {
     const event = requireEvent(db, req, res);
     if (!event) return;
-    res.json({ format: parseFormat(req.body?.text || '') });
+    res.json({ format: formatFromRequest(req.body || {}) });
   });
 
   app.put('/api/events/:code/format', (req, res) => {
@@ -273,9 +277,8 @@ export function createApp(db) {
     if (!event) return;
     if (!requireOrganiser(event, req, res)) return;
     const roundId = req.body?.roundId || event.current_round_id;
-    const format = req.body?.format || parseFormat(req.body?.text || '');
-    db.prepare('UPDATE rounds SET format_json = ?, format_text = ? WHERE id = ? AND event_id = ?')
-      .run(JSON.stringify(format), format.sourceText || req.body?.text || '', roundId, event.id);
+    const format = formatFromRequest(req.body || {});
+    persistRoundFormat(db, roundId, event.id, format);
     res.json(buildEventPayload(db, event, { roundId, organiser: true }));
   });
 
@@ -283,7 +286,7 @@ export function createApp(db) {
     const event = requireEvent(db, req, res);
     if (!event) return;
     if (!requireOrganiser(event, req, res)) return;
-    const format = req.body?.format || parseFormat(req.body?.text || '');
+    const format = formatFromRequest(req.body || {});
     const presetId = id('pre_');
     db.prepare('INSERT INTO presets (id, event_id, name, format_text, format_json) VALUES (?, ?, ?, ?, ?)')
       .run(presetId, event.id, req.body?.name || format.name, format.sourceText, JSON.stringify(format));
@@ -414,14 +417,17 @@ export function createApp(db) {
     if (!event) return;
     if (!requireOrganiser(event, req, res)) return;
     const count = db.prepare('SELECT COUNT(*) AS n FROM rounds WHERE event_id = ?').get(event.id).n;
-    const format = req.body?.formatText ? parseFormat(req.body.formatText) : defaultFormat();
+    const format = req.body?.formatText || req.body?.text || req.body?.format || req.body?.handicapAllowance != null || req.body?.minDrivesPerPlayer != null
+      ? formatFromRequest(req.body)
+      : defaultFormat();
+    const organiserFields = roundOrganiserFields(format);
     const roundId = id('rnd_');
     const courseId = req.body?.courseId || 'belfry-brabazon';
     const course = getCourse(db, courseId);
     const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
     db.prepare(`
-      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       roundId,
       event.id,
@@ -431,6 +437,8 @@ export function createApp(db) {
       teeId,
       JSON.stringify(format),
       format.sourceText,
+      organiserFields.handicapAllowance,
+      organiserFields.minDrivesPerPlayer,
     );
     db.prepare('UPDATE events SET kind = ?, current_round_id = ? WHERE id = ?').run('trip', roundId, event.id);
     res.json(buildEventPayload(db, getEventByCode(db, event.code), { roundId, organiser: true }));

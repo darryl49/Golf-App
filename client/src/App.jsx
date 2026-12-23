@@ -78,6 +78,163 @@ function OptionCard({ selected, title, desc, onClick }) {
   );
 }
 
+const ALLOWANCE_PRESETS = [100, 95, 90, 85, 80, 75];
+const DRIVE_PRESETS = [0, 2, 3, 4, 5];
+
+function clampAllowanceValue(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function clampDriveValue(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(18, Math.round(n)));
+}
+
+function needsDriveControl(format) {
+  return format?.family === 'shambles' || format?.family === 'scramble';
+}
+
+function syncFormatText(text, { allowance, minDrives, scrambleUseTeamSplit, family }) {
+  let next = String(text || '').trim();
+  if (family === 'scramble' && scrambleUseTeamSplit) {
+    next = next.replace(/,?\s*\d{1,3}\s*%\s*(handicap)?/gi, '');
+    if (!/25\s*\/\s*20\s*\/\s*15\s*\/\s*10/.test(next) && !/35\s*\/\s*15/.test(next) && !/30\s*\/\s*20\s*\/\s*10/.test(next)) {
+      next = `${next.replace(/[,\s]+$/, '')}, 25/20/15/10 team handicap`;
+    }
+  } else if (allowance != null) {
+    if (/\d{1,3}\s*%/.test(next)) next = next.replace(/\d{1,3}\s*%/, `${allowance}%`);
+    else next = `${next.replace(/[,\s]+$/, '')}, ${allowance}% handicap`;
+  }
+
+  if (family === 'shambles' || family === 'scramble') {
+    if (Number(minDrives) === 0) {
+      if (/\d+\s*drives?( each)?/i.test(next)) next = next.replace(/\d+\s*drives?( each)?/i, 'no minimum drives');
+      else if (!/no minimum drives/i.test(next)) next = `${next.replace(/[,\s]+$/, '')}, no minimum drives`;
+    } else if (minDrives != null) {
+      if (/\d+\s*drives?/i.test(next)) next = next.replace(/\d+\s*drives?/i, `${minDrives} drives`);
+      else if (/no minimum drives/i.test(next)) next = next.replace(/no minimum drives/i, `${minDrives} drives each`);
+      else next = `${next.replace(/[,\s]+$/, '')}, ${minDrives} drives each`;
+    }
+  }
+
+  return next.replace(/\s+,/g, ',').replace(/,{2,}/g, ',').replace(/^,\s*/, '').trim();
+}
+
+function FormatRuleControls({
+  format,
+  allowance,
+  minDrives,
+  scrambleUseTeamSplit,
+  onAllowance,
+  onMinDrives,
+  onScrambleMode,
+}) {
+  const isScramble = format?.family === 'scramble';
+  const showDrives = needsDriveControl(format);
+  const flatSelected = !isScramble || scrambleUseTeamSplit === false;
+
+  return (
+    <div className="rule-controls">
+      <div className="stack">
+        <h3>Handicap allowance</h3>
+        <p className="muted">Set the percentage used for Playing Handicap on this round.</p>
+        {isScramble && (
+          <div className="pill-row">
+            <button
+              type="button"
+              className={`chip ${scrambleUseTeamSplit !== false ? 'active' : ''}`}
+              onClick={() => onScrambleMode(true)}
+            >
+              WHS team split
+            </button>
+            <button
+              type="button"
+              className={`chip ${scrambleUseTeamSplit === false ? 'active' : ''}`}
+              onClick={() => onScrambleMode(false)}
+            >
+              Flat allowance
+            </button>
+          </div>
+        )}
+        {flatSelected && (
+          <>
+            <div className="pill-row">
+              {ALLOWANCE_PRESETS.map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  className={`chip ${Number(allowance) === pct ? 'active' : ''}`}
+                  onClick={() => onAllowance(pct)}
+                >
+                  {pct}%
+                </button>
+              ))}
+            </div>
+            <div className="stepper">
+              <button type="button" className="pm-btn" onClick={() => onAllowance(clampAllowanceValue(Number(allowance) - 1))} aria-label="Lower handicap allowance">
+                <IconMinus />
+              </button>
+              <label className="stepper-value">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={allowance}
+                  onChange={(e) => onAllowance(clampAllowanceValue(e.target.value))}
+                  aria-label="Handicap allowance percent"
+                />
+              </label>
+              <button type="button" className="pm-btn" onClick={() => onAllowance(clampAllowanceValue(Number(allowance) + 1))} aria-label="Raise handicap allowance">
+                <IconPlus />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {showDrives && (
+        <div className="stack">
+          <h3>Drives per player</h3>
+          <p className="muted">Minimum drives each player must use. Off means no quota.</p>
+          <div className="pill-row">
+            {DRIVE_PRESETS.map((count) => (
+              <button
+                key={count}
+                type="button"
+                className={`chip ${Number(minDrives) === count ? 'active' : ''}`}
+                onClick={() => onMinDrives(count)}
+              >
+                {count === 0 ? 'Off' : count}
+              </button>
+            ))}
+          </div>
+          <div className="stepper">
+            <button type="button" className="pm-btn" onClick={() => onMinDrives(clampDriveValue(Number(minDrives) - 1))} aria-label="Lower drives per player">
+              <IconMinus />
+            </button>
+            <label className="stepper-value">
+              <input
+                type="number"
+                min="0"
+                max="18"
+                value={minDrives}
+                onChange={(e) => onMinDrives(clampDriveValue(e.target.value))}
+                aria-label="Drives per player"
+              />
+            </label>
+            <button type="button" className="pm-btn" onClick={() => onMinDrives(clampDriveValue(Number(minDrives) + 1))} aria-label="Raise drives per player">
+              <IconPlus />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function courseMatchesQuery(course, query) {
   const needle = String(query || '').trim().toLowerCase();
   if (!needle) return true;
@@ -205,11 +362,53 @@ function StartRoundPage() {
   const [error, setError] = useState('');
   const [courses, setCourses] = useState([]);
   const [create, setCreate] = useState({ name: '', kind: 'day', pin: '', courseId: 'belfry-brabazon' });
+  const [formatText, setFormatText] = useState(FORMAT_CARDS.find((f) => f.id === 'shambles')?.text || '');
+  const [preview, setPreview] = useState(null);
+  const [allowance, setAllowance] = useState(85);
+  const [minDrives, setMinDrives] = useState(3);
+  const [scrambleUseTeamSplit, setScrambleUseTeamSplit] = useState(true);
   const chosen = FORMAT_CARDS.find((f) => f.id === formatId) || FORMAT_CARDS[0];
 
   useEffect(() => {
     api.courses().then((d) => setCourses(d.courses)).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setFormatText(chosen.text);
+  }, [chosen.text]);
+
+  useEffect(() => {
+    if (!formatText) return undefined;
+    const t = setTimeout(() => {
+      api.parseFormat(formatText).then((d) => {
+        setPreview(d.format);
+        setAllowance(d.format.allowancePercent);
+        setMinDrives(d.format.minDrives ?? 0);
+        setScrambleUseTeamSplit(d.format.scrambleUseTeamSplit !== false);
+      }).catch(() => {});
+    }, 120);
+    return () => clearTimeout(t);
+  }, [formatText]);
+
+  const applyCreateRules = async (next) => {
+    const family = preview?.family || (formatId.includes('scramble') ? 'scramble' : formatId.includes('shambles') ? 'shambles' : preview?.family);
+    const synced = syncFormatText(formatText || chosen.text, {
+      allowance: next.allowance ?? allowance,
+      minDrives: next.minDrives ?? minDrives,
+      scrambleUseTeamSplit: next.scrambleUseTeamSplit ?? scrambleUseTeamSplit,
+      family,
+    });
+    setFormatText(synced);
+    if (next.allowance != null) setAllowance(next.allowance);
+    if (next.minDrives != null) setMinDrives(next.minDrives);
+    if (next.scrambleUseTeamSplit != null) setScrambleUseTeamSplit(next.scrambleUseTeamSplit);
+    const parsed = await api.parseFormat(synced, {
+      handicapAllowance: next.scrambleUseTeamSplit === true ? undefined : (next.allowance ?? allowance),
+      minDrivesPerPlayer: next.minDrives ?? minDrives,
+      scrambleUseTeamSplit: next.scrambleUseTeamSplit ?? scrambleUseTeamSplit,
+    });
+    setPreview(parsed.format);
+  };
 
   const createEvent = async () => {
     setBusy(true);
@@ -220,7 +419,10 @@ function StartRoundPage() {
         pin: create.pin || undefined,
         courseId: create.courseId,
         teeId: defaultTeeId(courses.find((course) => course.id === create.courseId)),
-        formatText: chosen.text,
+        formatText,
+        handicapAllowance: preview?.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
+        minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : (preview?.minDrives ?? 0),
+        scrambleUseTeamSplit: preview?.family === 'scramble' ? scrambleUseTeamSplit : false,
         rounds: create.kind === 'trip' ? 2 : 1,
       });
       update({ code: created.code, organiserToken: created.organiserToken, demoPin: created.pin });
@@ -272,8 +474,28 @@ function StartRoundPage() {
           <input value={create.pin} onChange={(e) => setCreate({ ...create, pin: e.target.value })} placeholder="Optional 4 digits" />
         </label>
       </div>
+      <div className="card stack">
+        <h3>Round rules</h3>
+        <FormatRuleControls
+          format={preview || { family: formatId.includes('scramble') ? 'scramble' : formatId.includes('shambles') ? 'shambles' : 'stableford' }}
+          allowance={allowance}
+          minDrives={minDrives}
+          scrambleUseTeamSplit={scrambleUseTeamSplit}
+          onAllowance={(value) => applyCreateRules({ allowance: value, scrambleUseTeamSplit: preview?.family === 'scramble' ? false : scrambleUseTeamSplit })}
+          onMinDrives={(value) => applyCreateRules({ minDrives: value })}
+          onScrambleMode={(useSplit) => applyCreateRules({ scrambleUseTeamSplit: useSplit, allowance: useSplit ? 100 : allowance })}
+        />
+        {preview && (
+          <div className="stack preview">
+            <h3>How this round will score</h3>
+            <ul>
+              {preview.preview.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          </div>
+        )}
+      </div>
       {error && <p className="error">{error}</p>}
-      <button className="btn" disabled={busy} onClick={createEvent}>Create the round</button>
+      <button className="btn" disabled={busy || !preview} onClick={createEvent}>Create the round</button>
     </div>
   );
 }
@@ -475,11 +697,15 @@ function ScorecardPage() {
                 </button>
               ))}
             </div>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              {(group.driveTracker || []).map((d) => (
-                <span key={d.playerId} className={`badge ${d.met ? 'ok' : ''}`}>{d.name?.split(' ')[0]} {d.label}</span>
-              ))}
-            </div>
+            {format.minDrives ? (
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                {(group.driveTracker || []).map((d) => (
+                  <span key={d.playerId} className={`badge ${d.met ? 'ok' : ''}`}>{d.name?.split(' ')[0]} {d.label}</span>
+                ))}
+              </div>
+            ) : (
+              <p className="muted">No minimum drives this round.</p>
+            )}
           </div>
         )}
 
@@ -561,7 +787,9 @@ function formatCue(format, hole, teeHole, group, players, holeResult) {
     return `Shambles · best ${best} count${format.minDrives ? ` · ${format.minDrives} drives each` : ''}`;
   }
   if (format.family === 'vegas') return 'Vegas pairs · A and B versus C and D';
-  if (format.family === 'scramble') return `Texas Scramble · team handicap ${group.teamPlayingHandicap ?? ''}`;
+  if (format.family === 'scramble') {
+    return `Texas Scramble · team handicap ${group.teamPlayingHandicap ?? ''}${format.minDrives ? ` · ${format.minDrives} drives each` : ''}`;
+  }
   if (format.family === 'waltz') return `Waltz · best ${format.waltzPattern[(hole - 1) % 3]} count`;
   if (format.family === 'yellow_ball') {
     const yid = holeResult?.yellowBallPlayerId || group.playerIds[(hole - 1) % group.playerIds.length];
@@ -711,11 +939,11 @@ function GroupsPage() {
                 return <li key={id}>{p?.name}{p?.isGhost ? ' · Ghost' : ''} · Playing {p?.playingHandicap}</li>;
               })}
             </ul>
-            {!!group.driveTracker?.length && data.round.format.requiresDrive && (
+            {!!group.driveTracker?.length && data.round.format.requiresDrive && data.round.format.minDrives ? (
               <div className="row" style={{ flexWrap: 'wrap' }}>
                 {group.driveTracker.map((d) => <span key={d.playerId} className={`badge ${d.met ? 'ok' : ''}`}>{d.name?.split(' ')[0]} {d.label}</span>)}
               </div>
-            )}
+            ) : null}
           </div>
         ))}
       </div>
@@ -735,7 +963,12 @@ function HandicapsPage() {
         <h1 className="screen-title">Handicaps</h1>
         <RoundSwitcher data={data} update={update} />
         <p className="muted">{data.course?.name} · {data.tee?.name} · Slope {data.tee?.slopeRating} · Course rating {data.tee?.courseRating} · Par {data.tee?.par}</p>
-        <p className="muted">Course handicap uses the index, slope and course rating. Playing handicap uses the {data.round.format.allowancePercent}% allowance.</p>
+        <p className="muted">
+          Course handicap uses the index, slope and course rating.
+          {data.round.format.family === 'scramble' && data.round.format.scrambleUseTeamSplit !== false
+            ? ' Scramble team handicaps use the WHS split from lowest to highest Course Handicap.'
+            : ` Playing handicap uses the ${data.round.format.allowancePercent}% allowance.`}
+        </p>
         <div className="card" style={{ overflowX: 'auto' }}>
           <table className="table">
             <thead>
@@ -766,6 +999,11 @@ function HandicapsPage() {
         {data.round.format.family === 'scramble' && (
           <div className="card">
             <h3>Scramble team handicaps</h3>
+            <p className="muted">
+              {data.round.format.scrambleUseTeamSplit === false
+                ? `Flat ${data.round.format.allowancePercent}% allowance. Team handicap is the average Playing Handicap.`
+                : `WHS split ${ (data.round.format.scrambleAllowances || []).join('% / ') }% from lowest to highest Course Handicap.`}
+            </p>
             {data.groups.map((g) => <p key={g.id}>{g.name}: {g.teamPlayingHandicap}</p>)}
           </div>
         )}
@@ -781,11 +1019,21 @@ function OrganiserPage() {
   const [pin, setPin] = useState('');
   const [text, setText] = useState('');
   const [preview, setPreview] = useState(null);
+  const [allowance, setAllowance] = useState(95);
+  const [minDrives, setMinDrives] = useState(0);
+  const [scrambleUseTeamSplit, setScrambleUseTeamSplit] = useState(true);
   const [quick, setQuick] = useState([]);
   const [courses, setCourses] = useState([]);
   const [playerForm, setPlayerForm] = useState({ name: '', handicapIndex: 18, isGhost: false, ghostRule: 'net_par' });
   const [message, setMessage] = useState('');
   const unlocked = Boolean(session?.organiserToken);
+
+  const applyPreview = (format) => {
+    setPreview(format);
+    setAllowance(format.allowancePercent);
+    setMinDrives(format.minDrives ?? 0);
+    setScrambleUseTeamSplit(format.family === 'scramble' ? format.scrambleUseTeamSplit !== false : true);
+  };
 
   useEffect(() => {
     api.quickFormats().then((d) => setQuick(d.formats)).catch(() => {});
@@ -793,16 +1041,41 @@ function OrganiserPage() {
   }, []);
 
   useEffect(() => {
-    if (data?.round?.formatText) setText(data.round.formatText);
+    if (!data?.round) return;
+    setText(data.round.formatText || '');
+    if (data.round.format) applyPreview(data.round.format);
   }, [data?.round?.id]);
 
   useEffect(() => {
     if (!text) return undefined;
     const t = setTimeout(() => {
-      api.parseFormat(text).then((d) => setPreview(d.format)).catch(() => {});
+      api.parseFormat(text).then((d) => applyPreview(d.format)).catch(() => {});
     }, 200);
     return () => clearTimeout(t);
   }, [text]);
+
+  const applyOrganiserRules = async (next) => {
+    const family = preview?.family;
+    const nextAllowance = next.allowance ?? allowance;
+    const nextDrives = next.minDrives ?? minDrives;
+    const nextSplit = next.scrambleUseTeamSplit ?? scrambleUseTeamSplit;
+    const synced = syncFormatText(text, {
+      allowance: nextAllowance,
+      minDrives: nextDrives,
+      scrambleUseTeamSplit: nextSplit,
+      family,
+    });
+    setText(synced);
+    setAllowance(nextAllowance);
+    setMinDrives(nextDrives);
+    setScrambleUseTeamSplit(nextSplit);
+    const parsed = await api.parseFormat(synced, {
+      handicapAllowance: family === 'scramble' && nextSplit ? undefined : nextAllowance,
+      minDrivesPerPlayer: needsDriveControl(preview) ? nextDrives : undefined,
+      scrambleUseTeamSplit: family === 'scramble' ? nextSplit : undefined,
+    });
+    applyPreview(parsed.format);
+  };
 
   const unlock = async () => {
     try {
@@ -844,18 +1117,42 @@ function OrganiserPage() {
               </div>
               <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count, all 4 on par 3s" />
               {preview && (
+                <FormatRuleControls
+                  format={preview}
+                  allowance={allowance}
+                  minDrives={minDrives}
+                  scrambleUseTeamSplit={scrambleUseTeamSplit}
+                  onAllowance={(value) => applyOrganiserRules({ allowance: value, scrambleUseTeamSplit: preview.family === 'scramble' ? false : scrambleUseTeamSplit })}
+                  onMinDrives={(value) => applyOrganiserRules({ minDrives: value })}
+                  onScrambleMode={(useSplit) => applyOrganiserRules({ scrambleUseTeamSplit: useSplit, allowance: useSplit ? 100 : allowance })}
+                />
+              )}
+              {preview && (
                 <div className="stack preview">
                   <h3>How this round will score</h3>
                   <ul>
                     {preview.preview.map((line) => <li key={line}>{line}</li>)}
                   </ul>
                   <button className="btn" onClick={async () => {
-                    const payload = await api.applyFormat(code, { text, roundId: data.round.id });
+                    const payload = await api.applyFormat(code, {
+                      text,
+                      roundId: data.round.id,
+                      handicapAllowance: preview.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
+                      minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : 0,
+                      scrambleUseTeamSplit: preview.family === 'scramble' ? scrambleUseTeamSplit : false,
+                    });
                     setData(payload);
                     setMessage('Format applied. Handicaps recalculated.');
                   }}>Confirm and apply</button>
                   <button className="btn ghost" onClick={async () => {
-                    await api.savePreset(code, { name: preview.name, text, format: preview });
+                    await api.savePreset(code, {
+                      name: preview.name,
+                      text,
+                      format: preview,
+                      handicapAllowance: preview.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
+                      minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : 0,
+                      scrambleUseTeamSplit: preview.family === 'scramble' ? scrambleUseTeamSplit : false,
+                    });
                     setMessage('Saved as a society preset.');
                   }}>Save preset</button>
                 </div>
@@ -938,7 +1235,12 @@ function OrganiserPage() {
             </div>
 
             {data.event.kind === 'trip' && (
-              <button className="btn" onClick={async () => setData(await api.addRound(code, { formatText: text }))}>Add a trip round</button>
+              <button className="btn" onClick={async () => setData(await api.addRound(code, {
+                formatText: text,
+                handicapAllowance: preview?.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
+                minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : 0,
+                scrambleUseTeamSplit: preview?.family === 'scramble' ? scrambleUseTeamSplit : false,
+              }))}>Add a trip round</button>
             )}
             {message && <p className="success">{message}</p>}
           </>
