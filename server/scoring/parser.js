@@ -12,6 +12,16 @@ export const QUICK_FORMATS = [
     text: 'Fourball betterball Stableford, 85% handicap, best 1 counts',
   },
   {
+    id: 'pairs-betterball',
+    label: 'Pairs betterball Stableford',
+    text: 'Pairs betterball Stableford, 4BBB, A&B vs C&D, 85% handicap',
+  },
+  {
+    id: 'best-two',
+    label: 'Fourball best 2 Stableford',
+    text: 'Fourball best 2 Stableford, 85% handicap, best two scores count',
+  },
+  {
     id: 'shambles',
     label: '4-ball Shambles',
     text: '4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count',
@@ -58,6 +68,21 @@ export const QUICK_FORMATS = [
   },
 ];
 
+function detectPairsBetterball(text) {
+  return /\b4bbb\b/.test(text)
+    || /\bpairs?\s+better\s*ball\b/.test(text)
+    || /\bbetter\s*ball\s+pairs?\b/.test(text)
+    || /\bpairs?\s+betterball\b/.test(text)
+    || /\bbetterball\s+pairs?\b/.test(text);
+}
+
+function detectBestTwo(text) {
+  return /\bbest\s*(2|two)\s*of\s*(4|four)\b/.test(text)
+    || /\b(fourball|4[-\s]?ball)\s+best\s*(2|two)\b/.test(text)
+    || /\bteam\s+of\s+(4|four)\s+best\s*(2|two)\b/.test(text)
+    || /\bbest\s*(2|two)\s+(stableford|scores?)\b/.test(text);
+}
+
 function detectFamily(text) {
   if (/\bvegas\b/.test(text)) return 'vegas';
   if (/\b(texas\s+)?scramble\b/.test(text)) return 'scramble';
@@ -67,13 +92,16 @@ function detectFamily(text) {
   if (/\bmultiplier\b/.test(text) || /\bmultiply\b/.test(text)) return 'multiplier';
   if (/\b(6\s*[-–]\s*6\s*[-–]\s*6|sixes)\b/.test(text)) return 'sixes';
   if (/\b(stroke\s*play|strokeplay|medal)\b/.test(text)) return 'strokeplay';
-  if (/\b(better\s*ball|betterball|fourball|4[-\s]?ball|4bbb)\b/.test(text)) return 'stableford';
+  if (detectPairsBetterball(text)) return 'pairs_betterball';
+  if (detectBestTwo(text)) return 'best_two';
+  if (/\b(better\s*ball|betterball|fourball|4[-\s]?ball)\b/.test(text)) return 'stableford';
   if (/\bstableford\b/.test(text)) return 'stableford';
   return 'stableford';
 }
 
 function detectCompetition(text, family) {
-  if (family === 'vegas' || family === 'sixes') return 'pairs';
+  if (family === 'vegas' || family === 'sixes' || family === 'pairs_betterball') return 'pairs';
+  if (family === 'best_two') return 'team';
   if (/\bsingles?\b/.test(text) && !/\b(2[-\s]?ball|4[-\s]?ball|fourball|pairs?|doubles)\b/.test(text)) {
     return 'singles';
   }
@@ -104,13 +132,16 @@ function detectAllowance(text, family, competition) {
 function detectBestN(text, family, competition) {
   const best = text.match(/best\s+(\d)/);
   if (best) return Number(best[1]);
+  const bestWord = text.match(/best\s+(one|two|three|four)\b/);
+  if (bestWord) return { one: 1, two: 2, three: 3, four: 4 }[bestWord[1]];
   const allCount = /\ball\s*(4|four|2|two)?\s*(scores?\s*)?(count|counting)\b/.test(text)
     || /\b(\d)\s*scores?\s*count/.test(text);
   if (/\ball\s*4\b/.test(text) && !/\bpar\s*3/.test(text)) return 4;
-  if (family === 'shambles') return 2;
+  if (family === 'shambles' || family === 'best_two') return 2;
   if (family === 'yellow_ball') return 1;
   if (family === 'multiplier') return 2;
   if (family === 'waltz') return 1;
+  if (family === 'pairs_betterball') return 1;
   if (competition === 'singles') return 1;
   if (competition === 'pairs') return 1;
   if (family === 'stableford' && competition === 'team') return 1;
@@ -162,6 +193,8 @@ function detectPar3AllCount(text) {
 function familyLabel(family) {
   return {
     stableford: 'Stableford',
+    pairs_betterball: 'Pairs betterball Stableford',
+    best_two: 'Fourball best 2 Stableford',
     shambles: 'Shambles',
     vegas: 'Vegas Pairs',
     scramble: 'Texas Scramble',
@@ -191,6 +224,24 @@ export function describeFormat(format) {
       lines.push('Birdie or eagle flips the opposing pair’s digits (45 becomes 54).');
     }
     lines.push('The round total is the cumulative sum of every two-digit hole score. Lowest total wins.');
+    return lines;
+  }
+
+  if (format.family === 'pairs_betterball') {
+    lines.push(`Playing handicaps at ${format.allowancePercent}%. Highest Stableford total wins.`);
+    lines.push('Inside each fourball, Pair 1 is A and B, and Pair 2 is C and D. Standalone pairs score on their own.');
+    lines.push('Pairs play their own ball; the better Stableford score counts on every hole.');
+    lines.push('If both partners score the same points, that shared score counts once.');
+    return lines;
+  }
+
+  if (format.family === 'best_two') {
+    lines.push(`Playing handicaps at ${format.allowancePercent}%. Highest Stableford total wins.`);
+    lines.push('Fourball team play; every player plays their own ball from tee to green.');
+    lines.push('The best two Stableford scores count on every hole.');
+    if (format.par3AllCount) {
+      lines.push('On every par 3, all four Stableford scores count.');
+    }
     return lines;
   }
 
@@ -258,22 +309,23 @@ export function parseFormat(input) {
   const vegasFlip = family === 'vegas' ? !/\bno\s*flip\b/.test(text) : false;
   const scrambleAllowances = family === 'scramble' ? detectScrambleAllowances(text, teamSize === 1 ? 4 : teamSize) : null;
   const requiresDrive = family === 'shambles' || family === 'scramble';
+  const resolvedMinDrives = family === 'pairs_betterball' || family === 'best_two' ? 0 : minDrives;
   const lowestWins = family === 'vegas' || family === 'strokeplay' || family === 'scramble';
   const allowanceLocked = /(\d{1,3})\s*%/.test(text);
 
   const format = {
     family,
     name: familyLabel(family),
-    competition: family === 'scramble' || family === 'shambles' || family === 'waltz' || family === 'yellow_ball' || family === 'multiplier'
+    competition: family === 'scramble' || family === 'shambles' || family === 'waltz' || family === 'yellow_ball' || family === 'multiplier' || family === 'best_two'
       ? (teamSize === 2 ? 'pairs' : 'team')
       : competition,
-    teamSize: family === 'vegas' || family === 'sixes' ? 4 : (family === 'scramble' && teamSize === 1 ? 4 : teamSize),
+    teamSize: family === 'vegas' || family === 'sixes' || family === 'pairs_betterball' || family === 'best_two' ? 4 : (family === 'scramble' && teamSize === 1 ? 4 : teamSize),
     scoring: family === 'vegas' ? 'vegas' : family === 'strokeplay' || family === 'scramble' ? 'stroke' : 'stableford',
     allowancePercent,
     allowanceLocked,
     countBest,
-    minDrives,
-    minDrivesPerPlayer: minDrives,
+    minDrives: resolvedMinDrives,
+    minDrivesPerPlayer: resolvedMinDrives,
     requiresDrive,
     par3AllCount,
     waltzPattern,
@@ -325,6 +377,10 @@ export function applyFormatOverrides(format, overrides = {}) {
   if (requestedDrives != null && requestedDrives !== '') {
     const drives = clampMinDrives(requestedDrives);
     if (drives != null) next.minDrives = drives;
+  }
+  if (next.family === 'pairs_betterball' || next.family === 'best_two') {
+    next.minDrives = 0;
+    next.requiresDrive = false;
   }
 
   next.handicapAllowance = next.allowancePercent;

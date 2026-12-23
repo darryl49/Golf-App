@@ -52,6 +52,23 @@ test('plain-English format parse endpoint', async () => {
     const body = await res.json();
     assert.equal(body.format.family, 'shambles');
     assert.equal(body.format.par3AllCount, true);
+
+    const pairs = await fetch(`${url}/api/formats/parse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'pairs betterball stableford' }),
+    }).then((r) => r.json());
+    assert.equal(pairs.format.family, 'pairs_betterball');
+    assert.equal(pairs.format.requiresDrive, false);
+
+    const bestTwo = await fetch(`${url}/api/formats/parse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'fourball best two stableford' }),
+    }).then((r) => r.json());
+    assert.equal(bestTwo.format.family, 'best_two');
+    assert.equal(bestTwo.format.countBest, 2);
+    assert.equal(bestTwo.format.minDrives, 0);
   });
 });
 

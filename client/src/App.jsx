@@ -17,6 +17,8 @@ import {
 const FORMAT_CARDS = [
   { id: 'stableford-singles', name: 'Singles Stableford', text: 'Singles Stableford, 95% handicap', desc: 'Each player scores their own Stableford points.' },
   { id: 'betterball', name: 'Fourball betterball', text: 'Fourball betterball Stableford, 85% handicap, best 1 counts', desc: 'Best Stableford score in the fourball counts.' },
+  { id: 'pairs-betterball', name: 'Pairs betterball Stableford', text: 'Pairs betterball Stableford, 4BBB, A&B vs C&D, 85% handicap', desc: 'Pairs play their own ball; the better Stableford score counts on every hole.' },
+  { id: 'best-two', name: 'Fourball best 2 Stableford', text: 'Fourball best 2 Stableford, 85% handicap, best two scores count', desc: 'Fourball team play; the best two Stableford scores count on every hole.' },
   { id: 'shambles', name: 'Fourball Shambles', text: '4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count', desc: 'Pick a drive, then best two Stableford scores count.' },
   { id: 'shambles-par3', name: 'Shambles and par 3s', text: '4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count, all 4 on par 3s', desc: 'Best two count, and all four count on par 3s.' },
   { id: 'vegas', name: 'Vegas pairs', text: 'Vegas pairs, A&B vs C&D, birdie flip, lowest total wins', desc: 'A and B versus C and D. Lowest total wins.' },
@@ -762,6 +764,40 @@ function ScorecardPage() {
             <p>Pair 2: {holeResult.pair2.raw}{holeResult.pair2.flipped ? ` becomes ${holeResult.pair2.number} after the flip` : ` = ${holeResult.pair2.number}`}</p>
           </div>
         )}
+
+        {format.family === 'pairs_betterball' && holeResult?.pair1 && (
+          <div className="card stack">
+            <strong>Pairs this hole</strong>
+            {[holeResult.pair1, holeResult.pair2].filter(Boolean).map((pair, index) => {
+              const counted = (pair.countingPlayerIds || [])
+                .map((id) => data.players.find((p) => p.id === id)?.name)
+                .filter(Boolean);
+              const label = pair.playerIds
+                .map((id) => data.players.find((p) => p.id === id)?.name)
+                .filter(Boolean)
+                .join(' and ') || `Pair ${index + 1}`;
+              return (
+                <p key={pair.playerIds.join('-')}>
+                  {label}: {pair.holeScore == null ? 'Waiting for both scores' : `${pair.holeScore} pts`}
+                  {counted.length ? ` · ${counted.join(' and ')} counted` : ''}
+                  {pair.tied ? ' · scores tied' : ''}
+                </p>
+              );
+            })}
+          </div>
+        )}
+
+        {format.family === 'best_two' && holeResult && (
+          <div className="card">
+            <strong>Fourball this hole</strong>
+            <p>
+              {holeResult.holeScore == null ? 'Waiting for the fourball scores' : `${holeResult.holeScore} pts`}
+              {holeResult.countingPlayerIds?.length
+                ? ` · ${(holeResult.countingPlayerIds || []).map((id) => data.players.find((p) => p.id === id)?.name).filter(Boolean).join(' and ')} counted`
+                : ''}
+            </p>
+          </div>
+        )}
       </div>
     </Shell>
   );
@@ -787,6 +823,11 @@ function formatCue(format, hole, teeHole, group, players, holeResult) {
     return `Shambles · best ${best} count${format.minDrives ? ` · ${format.minDrives} drives each` : ''}`;
   }
   if (format.family === 'vegas') return 'Vegas pairs · A and B versus C and D';
+  if (format.family === 'pairs_betterball') return 'Pairs betterball · A and B, C and D';
+  if (format.family === 'best_two') {
+    const best = teeHole.par === 3 && format.par3AllCount ? 4 : (format.countBest || 2);
+    return `Fourball best 2 · best ${best} count`;
+  }
   if (format.family === 'scramble') {
     return `Texas Scramble · team handicap ${group.teamPlayingHandicap ?? ''}${format.minDrives ? ` · ${format.minDrives} drives each` : ''}`;
   }
@@ -1110,6 +1151,15 @@ function OrganiserPage() {
             <div className="card stack">
               <h3>Weekly format feeder</h3>
               <p className="muted">Type or paste the weekly format in plain English. Check the preview, then apply it.</p>
+              {FORMAT_CARDS.map((format) => (
+                <OptionCard
+                  key={format.id}
+                  selected={text === format.text}
+                  title={format.name}
+                  desc={format.desc}
+                  onClick={() => setText(format.text)}
+                />
+              ))}
               <div className="round-switch">
                 {quick.map((q) => (
                   <button key={q.id} className={`chip ${text === q.text ? 'active' : ''}`} onClick={() => setText(q.text)}>{q.label}</button>

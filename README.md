@@ -8,7 +8,7 @@ UK English throughout: Organiser, Fourball, Handicap, Stableford.
 
 - Weekly Format Feeder: paste a plain-English society format and confirm the live “How this round will score” preview.
 - Organiser controls for handicap allowance on every format, plus minimum drives per player on Shambles and Scramble.
-- Formats: Stableford, Shambles, Vegas Pairs, Texas Scramble, Waltz / Cha-Cha-Cha, Yellow Ball, Multiplier, 6-6-6, Strokeplay / Medal, plus par-3 all-count rules.
+- Formats: Stableford, Pairs betterball Stableford, Fourball best 2 Stableford, Shambles, Vegas Pairs, Texas Scramble, Waltz / Cha-Cha-Cha, Yellow Ball, Multiplier, 6-6-6, Strokeplay / Medal, plus par-3 all-count rules.
 - WHS handicaps from Handicap Index, Slope Rating and Course Rating, with shots by Stroke Index.
 - Live multi-group leaderboards with closing-holes blackout (default after hole 15), enforced on the server.
 - Demo trip: two rounds, five fourballs, Shambles then Vegas Pairs.
@@ -55,4 +55,6 @@ The persistent disk keeps scores and events across deploys. Without the disk, Re
 - Shambles and Scramble can set a minimum drives-per-player quota, including Off.
 - Hole pars and Stroke Indexes come from the selected tee, including ladies’ cards where they differ
 - Vegas Pairs combine each pair’s two hole scores low-digit-first (`4` and `5` = `45`). A birdie or eagle flips the opposing pair. Lowest cumulative total wins.
+- Pairs betterball Stableford uses A&B and C&D. Each pair keeps the better Stableford score on the hole. Highest pair total wins.
+- Fourball best 2 Stableford counts the best two Stableford scores on each hole. Every player plays their own ball, with no drive picker.
 - Shambles uses a live drive tracker (`3/3 ✓`) and highlights the best Stableford scores that count on each hole.
