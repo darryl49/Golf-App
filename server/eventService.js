@@ -1,4 +1,4 @@
-import { findTee } from './data/courses.js';
+import { courseMatchesQuery, defaultTeeId, findTee, normalizeTee } from './data/courses.js';
 import { parseJson } from './db.js';
 import {
   computePlayerHandicaps,
@@ -8,26 +8,29 @@ import {
 import { attachTeamHandicaps, publicLeaderboard, scoreRound } from './scoring/engine.js';
 import { defaultFormat } from './scoring/parser.js';
 
-export function listCourses(db) {
-  return db.prepare('SELECT * FROM courses ORDER BY custom ASC, name ASC').all().map((row) => ({
-    id: row.id,
-    name: row.name,
-    location: row.location,
-    custom: Boolean(row.custom),
-    tees: parseJson(row.tees_json, []),
-  }));
-}
-
-export function getCourse(db, courseId) {
-  const row = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+function courseFromRow(row) {
   if (!row) return null;
   return {
     id: row.id,
     name: row.name,
     location: row.location,
     custom: Boolean(row.custom),
-    tees: parseJson(row.tees_json, []),
+    aliases: parseJson(row.aliases_json, []),
+    par: row.par ?? null,
+    distanceUnit: row.distance_unit || null,
+    tees: parseJson(row.tees_json, []).map((tee) => normalizeTee(tee)),
   };
+}
+
+export function listCourses(db, query = '') {
+  return db.prepare('SELECT * FROM courses ORDER BY custom ASC, name ASC').all()
+    .map(courseFromRow)
+    .filter((course) => courseMatchesQuery(course, query));
+}
+
+export function getCourse(db, courseId) {
+  const row = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
+  return courseFromRow(row);
 }
 
 export function getEventByCode(db, code) {
@@ -84,7 +87,7 @@ function loadTeamHoles(db, roundId) {
 export function hydrateRound(db, event, round) {
   const format = parseJson(round.format_json, defaultFormat());
   const course = getCourse(db, round.course_id);
-  const tee = findTee(course, round.tee_id);
+  const tee = findTee(course, round.tee_id || defaultTeeId(course));
   const allowance = format.allowancePercent ?? recommendedAllowance(format);
   const players = loadPlayers(db, event.id).map((player) => {
     const hcps = tee

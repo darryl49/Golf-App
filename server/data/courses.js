@@ -1,9 +1,13 @@
-function holesFrom(pars, sis) {
+import { PAPHOS_COURSES } from './paphosCourses.js';
+
+function holesFrom(pars, sis, lengths = null, unit = 'yards') {
   return pars.map((par, i) => ({
     number: i + 1,
     par,
     strokeIndex: sis[i],
-    yards: null,
+    yards: unit === 'yards' ? (lengths ? lengths[i] : null) : null,
+    length: lengths ? lengths[i] : null,
+    unit,
   }));
 }
 
@@ -12,10 +16,15 @@ function tee(id, name, colour, slopeRating, courseRating, par, yards, sis, holeP
     id,
     name,
     colour,
+    gender: null,
     slopeRating,
     courseRating,
     par,
     yards,
+    length: yards,
+    unit: 'yards',
+    parByHole: holePars,
+    strokeIndexByHole: sis,
     holes: holesFrom(holePars, sis),
   };
 }
@@ -221,13 +230,81 @@ export const COURSES = [
       tee('red', 'Red / Forward', 'red', 128, 73.3, 72, 5844, SI_C, PAR_72_B),
     ],
   },
+  ...PAPHOS_COURSES,
 ];
+
+export function courseSearchText(course) {
+  return [course?.name, course?.location, ...(course?.aliases || [])]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+}
+
+export function courseMatchesQuery(course, query) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return true;
+  return courseSearchText(course).includes(needle);
+}
 
 export function findCourse(courseId, customCourses = []) {
   return [...COURSES, ...customCourses].find((c) => c.id === courseId) || null;
 }
 
+export function findCourseByQuery(query, customCourses = []) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return null;
+  return [...COURSES, ...customCourses].find((course) => courseMatchesQuery(course, needle)) || null;
+}
+
+export function normalizeTee(teeRow) {
+  if (!teeRow) return null;
+  const holes = Array.isArray(teeRow.holes) && teeRow.holes.length
+    ? teeRow.holes
+    : holesFrom(
+      teeRow.parByHole || [],
+      teeRow.strokeIndexByHole || [],
+      teeRow.holeLengths || null,
+      teeRow.unit || 'yards',
+    );
+  const parByHole = teeRow.parByHole || holes.map((hole) => hole.par);
+  const strokeIndexByHole = teeRow.strokeIndexByHole || holes.map((hole) => hole.strokeIndex);
+  return {
+    ...teeRow,
+    parByHole,
+    strokeIndexByHole,
+    holes: holes.map((hole, index) => ({
+      ...hole,
+      number: hole.number || index + 1,
+      par: hole.par ?? parByHole[index],
+      strokeIndex: hole.strokeIndex ?? strokeIndexByHole[index],
+    })),
+  };
+}
+
+export function defaultTeeId(course) {
+  const tees = course?.tees || [];
+  if (!tees.length) return 'yellow';
+  return (
+    tees.find((item) => item.id === 'yellow')
+    || tees.find((item) => item.id === 'yellow-men')
+    || tees.find((item) => item.colour === 'yellow' && item.gender !== 'Women')
+    || tees[0]
+  ).id;
+}
+
 export function findTee(course, teeId) {
-  if (!course) return null;
-  return course.tees.find((t) => t.id === teeId) || course.tees[0] || null;
+  if (!course?.tees?.length) return null;
+  const tees = course.tees;
+  const exact = tees.find((item) => item.id === teeId);
+  if (exact) return normalizeTee(exact);
+
+  if (teeId) {
+    const needle = String(teeId).toLowerCase();
+    const aliased = tees.find((item) => item.id === `${needle}-men`)
+      || tees.find((item) => item.colour === needle && item.gender !== 'Women')
+      || tees.find((item) => item.colour === needle);
+    if (aliased) return normalizeTee(aliased);
+  }
+
+  return normalizeTee(tees[0]);
 }
