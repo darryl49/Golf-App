@@ -377,6 +377,17 @@ test('Fourball best 2 Stableford sums the top two scores with Ghost and no drive
   assert.equal(scored.entries[0].name, 'Fourball 1');
   assert.equal(scored.entries[0].thru, 18);
   assert.equal(scored.groups[0].driveTracker.every((row) => row.required === 0), true);
+
+  const partialGhost = scoreRound({
+    format,
+    holes,
+    players: field,
+    groups: [{ id: 'g2', name: 'Fourball 2', playerIds: ['e', 'f', 'g', 'ghost'] }],
+    scores: fillScores('g2', ['e', 'f', 'g'], 1, [5, 5, 5]),
+    revealed: true,
+  });
+  assert.equal(partialGhost.entries[0].thru, 1);
+  assert.equal(partialGhost.entries[0].total, 3);
 });
 
 test('Fourball best 2 Stableford respects custom handicap, par-3 all-count and blackout', () => {

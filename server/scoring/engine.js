@@ -673,11 +673,7 @@ export function scoreRound({
       if (hole.number > visibleMax) break;
       const row = scoreTeamHole({ format, hole, group, players, scoreMap, teamMap });
       holeRows.push(row);
-      if (row.holeScore != null && (row.complete || format.competition === 'singles')) {
-        total += row.holeScore;
-      } else if (row.holeScore != null && format.family === 'scramble') {
-        total += row.holeScore;
-      } else if (row.holeScore != null) {
+      if (row.complete && row.holeScore != null) {
         total += row.holeScore;
       }
     }
