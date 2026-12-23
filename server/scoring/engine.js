@@ -1,5 +1,6 @@
 import {
   netScore,
+  roundHalfUp,
   scrambleTeamHandicap,
   shotsOnHole,
   stablefordPoints,
@@ -658,13 +659,22 @@ export function scoreRound({
 export function attachTeamHandicaps(groups, players, format) {
   if (format.family !== 'scramble') return groups;
   return groups.map((group) => {
-    const handicaps = group.playerIds
+    const members = group.playerIds
       .map((id) => playerById(players, id))
-      .filter(Boolean)
-      .map((p) => p.courseHandicap);
+      .filter(Boolean);
+    const handicaps = members.map((p) => p.courseHandicap);
+    let teamPlayingHandicap;
+    if (format.scrambleUseTeamSplit === false) {
+      const playing = members.map((p) => Number(p.playingHandicap) || 0);
+      teamPlayingHandicap = playing.length
+        ? roundHalfUp(playing.reduce((sum, value) => sum + value, 0) / playing.length)
+        : 0;
+    } else {
+      teamPlayingHandicap = scrambleTeamHandicap(handicaps, format.scrambleAllowances);
+    }
     return {
       ...group,
-      teamPlayingHandicap: scrambleTeamHandicap(handicaps, format.scrambleAllowances),
+      teamPlayingHandicap,
     };
   });
 }

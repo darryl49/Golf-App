@@ -36,6 +36,16 @@ function ensureCourseColumns(db) {
   }
 }
 
+function ensureRoundColumns(db) {
+  const columns = columnNames(db, 'rounds');
+  if (!columns.includes('handicap_allowance')) {
+    db.exec('ALTER TABLE rounds ADD COLUMN handicap_allowance REAL');
+  }
+  if (!columns.includes('min_drives_per_player')) {
+    db.exec('ALTER TABLE rounds ADD COLUMN min_drives_per_player INTEGER');
+  }
+}
+
 function migrate(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS courses (
@@ -71,6 +81,8 @@ function migrate(db) {
       tee_id TEXT,
       format_json TEXT NOT NULL,
       format_text TEXT,
+      handicap_allowance REAL,
+      min_drives_per_player INTEGER,
       FOREIGN KEY (event_id) REFERENCES events(id)
     );
 
@@ -124,6 +136,7 @@ function migrate(db) {
     );
   `);
   ensureCourseColumns(db);
+  ensureRoundColumns(db);
 }
 
 function seedCourses(db) {

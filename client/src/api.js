@@ -35,7 +35,7 @@ export const api = {
   health: () => request('/api/health'),
   courses: () => request('/api/courses'),
   quickFormats: () => request('/api/formats/quick'),
-  parseFormat: (text) => request('/api/formats/parse', { method: 'POST', body: JSON.stringify({ text }) }),
+  parseFormat: (text, overrides = {}) => request('/api/formats/parse', { method: 'POST', body: JSON.stringify({ text, ...overrides }) }),
   demo: () => request('/api/demo', { method: 'POST' }),
   createEvent: (body) => request('/api/events', { method: 'POST', body: JSON.stringify(body) }),
   unlockOrganiser: (code, pin) => request(`/api/events/${code}/organiser`, { method: 'POST', body: JSON.stringify({ pin }) }),
