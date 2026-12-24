@@ -198,6 +198,9 @@ textarea { min-height: 96px; resize: vertical; }
   padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
   z-index: 8;
 }
+.bottom-nav.society-nav { grid-template-columns: repeat(4, 1fr); }
+.bottom-nav.six-nav { grid-template-columns: repeat(6, 1fr); }
+.bottom-nav.six-nav a { font-size: 13px; }
 .bottom-nav a {
   color: var(--dew);
   text-decoration: none;
@@ -333,6 +336,39 @@ textarea { min-height: 96px; resize: vertical; }
   line-height: 1;
 }
 .leader-score.lead { color: var(--coral); font-size: 52px; }
+.season-row {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  min-height: 64px;
+}
+.season-history {
+  padding: 4px 0 12px 36px;
+}
+.history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  min-height: 56px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--dark-line);
+  color: inherit;
+  text-decoration: none;
+}
+.history-main { min-width: 0; }
+.history-score {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-weight: 700;
+  font-variation-settings: "wdth" 75;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.page:not(.dark) .history-row { border-bottom-color: var(--dew); }
 
 .banner {
   background: var(--scoreboard);

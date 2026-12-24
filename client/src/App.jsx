@@ -2,6 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, clearSession, loadSession, saveSession } from './api.js';
 import { FlagMark, Wordmark } from './brand/Logo.jsx';
+import {
+  CreateSocietyPage,
+  SocietyAdminPage,
+  SocietyRosterPage,
+  SocietyRoundsPage,
+  SocietySeasonPage,
+  SocietyStartRoundPage,
+} from './Society.jsx';
 import ScoreSymbol from './brand/ScoreSymbol.jsx';
 import {
   IconGroups,
@@ -317,6 +325,32 @@ function Landing() {
     }
   };
 
+  const openDemoSeason = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const demo = await api.demoSociety();
+      update({ societyCode: demo.code, demoSocietyPin: demo.pin });
+      navigate(`/s/${demo.code}/season`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const joinCode = async () => {
+    const next = code.toUpperCase();
+    try {
+      const found = await api.lookupJoin(next);
+      update({ code: found.type === 'event' ? found.code : undefined, societyCode: found.type === 'society' ? found.code : undefined });
+      if (found.type === 'society') navigate(`/s/${found.code}/season`);
+      else navigate(`/e/${found.code}/join`);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
   return (
     <div className="opening">
       <div className="opening-top">
@@ -330,7 +364,9 @@ function Landing() {
         {!joinOpen ? (
           <>
             <button className="btn dark" onClick={() => navigate('/start')}>Start a round</button>
+            <button className="btn secondary" onClick={() => navigate('/society/new')}>Create a society</button>
             <button className="btn secondary" onClick={() => setJoinOpen(true)}>Join with a code</button>
+            <button className="btn secondary" onClick={openDemoSeason} disabled={busy}>View 2026 season standings</button>
             <button className="btn secondary" onClick={startDemo} disabled={busy}>Try the demo trip</button>
           </>
         ) : (
@@ -339,12 +375,9 @@ function Landing() {
             <button
               className="btn dark"
               disabled={!code}
-              onClick={() => {
-                update({ code: code.toUpperCase() });
-                navigate(`/e/${code.toUpperCase()}/join`);
-              }}
+              onClick={joinCode}
             >
-              Join the round
+              Join
             </button>
             <button className="btn secondary" onClick={() => setJoinOpen(false)}>Back</button>
           </>
@@ -519,7 +552,13 @@ function JoinPage() {
   if (!data) return <div className="light-screen"><p>Loading {code}</p></div>;
 
   const confirm = () => {
-    update({ code: code.toUpperCase(), playerId, groupId, roundId: data.round.id });
+    update({
+      code: code.toUpperCase(),
+      playerId,
+      groupId,
+      roundId: data.round.id,
+      societyCode: data.event.societyCode || session?.societyCode,
+    });
     navigate(`/e/${code}/scorecard`);
   };
 
@@ -547,6 +586,7 @@ function JoinPage() {
 function Shell({ children, wide, dark, hideTop }) {
   const { code } = useParams();
   const location = useLocation();
+  const session = loadSession();
   const items = [
     ['scorecard', 'Scorecard', 'Scorecard', IconScorecard],
     ['leaderboard', 'Board', 'Leaderboard', IconLeaderboard],
@@ -554,6 +594,9 @@ function Shell({ children, wide, dark, hideTop }) {
     ['handicaps', 'Handicap', 'Handicaps', IconHandicaps],
     ['organiser', 'Organiser', 'Organiser', IconOrganiser],
   ];
+  if (session?.societyCode) {
+    items.splice(2, 0, ['season', 'Season', 'Season standings', IconLeaderboard]);
+  }
   return (
     <div className={`app-shell ${wide ? 'wide' : ''} ${dark ? 'dark' : ''}`}>
       {!hideTop && (
@@ -563,9 +606,14 @@ function Shell({ children, wide, dark, hideTop }) {
         </header>
       )}
       {children}
-      <nav className="bottom-nav">
+      <nav className={`bottom-nav ${items.length > 5 ? 'six-nav' : ''}`}>
         {items.map(([path, label, aria, Icon]) => (
-          <Link key={path} to={`/e/${code}/${path}`} aria-label={aria} className={location.pathname.endsWith(path) ? 'active' : ''}>
+          <Link
+            key={path}
+            to={path === 'season' && session?.societyCode ? `/s/${session.societyCode}/season` : `/e/${code}/${path}`}
+            aria-label={aria}
+            className={location.pathname.endsWith(path) ? 'active' : ''}
+          >
             <Icon />
             {label}
           </Link>
@@ -876,6 +924,20 @@ function LeaderboardPage() {
   const { data, error } = useEvent(session?.code === code ? session : { code });
   const [revealPin, setRevealPin] = useState('');
   const [msg, setMsg] = useState('');
+  const [boardView, setBoardView] = useState('round');
+  const [season, setSeason] = useState(null);
+  const [seasonYear, setSeasonYear] = useState(null);
+  const [openSeasonId, setOpenSeasonId] = useState(null);
+
+  useEffect(() => {
+    const societyCode = data?.event?.societyCode || session?.societyCode;
+    if (!societyCode || boardView !== 'season') return undefined;
+    api.season(societyCode, seasonYear).then((payload) => {
+      setSeason(payload);
+      if (!seasonYear) setSeasonYear(payload.year);
+    }).catch(() => {});
+    return undefined;
+  }, [boardView, data?.event?.societyCode, session?.societyCode, seasonYear]);
 
   if (!data) return <Shell dark hideTop><div className="page dark"><p>{error || 'Loading leaderboard'}</p></div></Shell>;
   const board = data.leaderboard;
@@ -893,15 +955,70 @@ function LeaderboardPage() {
       <div className="page dark stack">
         <div className="leader-head">
           <Wordmark main="#FFFFFF" ring="#FF7A52" />
-          <h1 className="screen-title" style={{ color: '#FFFFFF', marginTop: 16 }}>{leaderHeadline(board)}</h1>
-          <p className="muted">{board.blackoutActive ? `Standings through hole ${board.maxHole}` : 'Full 18 holes'}{board.lowestWins ? ' · lowest wins' : ''}</p>
+          <h1 className="screen-title" style={{ color: '#FFFFFF', marginTop: 16 }}>
+            {boardView === 'season' && season ? season.headline : leaderHeadline(board)}
+          </h1>
+          <p className="muted">
+            {boardView === 'season' && season
+              ? `${season.society?.name || data.event.societyName || 'Society'} · ${season.scoringRuleLabel || ''}`
+              : `${board.blackoutActive ? `Standings through hole ${board.maxHole}` : 'Full 18 holes'}${board.lowestWins ? ' · lowest wins' : ''}`}
+          </p>
         </div>
-        <RoundSwitcher data={data} update={update} dark />
-        {board.blackoutActive && (
+        {(data.event.societyCode || session?.societyCode) && (
+          <div className="round-switch">
+            <button className={`chip ${boardView === 'round' ? 'active' : ''}`} onClick={() => setBoardView('round')}>This round</button>
+            <button className={`chip ${boardView === 'season' ? 'active' : ''}`} onClick={() => setBoardView('season')}>Season standings</button>
+          </div>
+        )}
+        {boardView === 'season' && (
+          <p className="muted">{season?.pointsLegend || '1st +7 · 2nd +5 · 3rd +3 · Field +1 · Last −2'}</p>
+        )}
+        {boardView === 'round' && <RoundSwitcher data={data} update={update} dark />}
+        {boardView === 'season' && season && (
+          <>
+            <div className="round-switch">
+              {(season.years || [season.year]).map((item) => (
+                <button key={item} className={`chip ${Number(seasonYear || season.year) === item ? 'active' : ''}`} onClick={() => setSeasonYear(item)}>
+                  {item}
+                </button>
+              ))}
+            </div>
+            <div>
+              {season.entries.map((entry) => (
+                <div key={entry.id}>
+                  <button type="button" className="leader-row season-row" onClick={() => setOpenSeasonId(openSeasonId === entry.id ? null : entry.id)}>
+                    <div className="pos">{entry.position}</div>
+                    <div>
+                      <strong>{entry.name}</strong>
+                      <div className="muted">Index {entry.handicapIndex} · {entry.roundsPlayed} round{entry.roundsPlayed === 1 ? '' : 's'} · Stableford {entry.stablefordTotal}</div>
+                    </div>
+                    <div className={`leader-score ${entry.position === 1 ? 'lead' : ''}`}>{entry.seasonPoints}</div>
+                  </button>
+                  {openSeasonId === entry.id && (
+                    <div className="season-history">
+                      {entry.history.map((row) => (
+                        <Link key={row.roundId} to={`/e/${row.eventCode}/leaderboard`} className="history-row">
+                          <div className="history-main">
+                            <strong>{row.playedOnLabel}</strong>
+                            <div className="muted">{row.courseName} · {row.formatName}</div>
+                          </div>
+                          <div className="history-score">
+                            <span>{row.placeLabel || `Pos ${row.position}`} · {row.seasonPointsText || `${row.seasonPointsLabel || row.seasonPoints} pts`}</span>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {boardView === 'round' && board.blackoutActive && (
           <div className="banner">Closing holes are locked. The board uses holes 1 to {board.maxHole} only.</div>
         )}
-        {data.event.revealed && <div className="banner">Final leaderboard revealed. Full cards are open.</div>}
-        <div>
+        {boardView === 'round' && data.event.revealed && <div className="banner">Final leaderboard revealed. Full cards are open.</div>}
+        {boardView === 'round' && <div>
           {board.entries.map((entry) => (
             <div className="leader-row" key={entry.id}>
               <div className="pos">{entry.position}</div>
@@ -917,8 +1034,8 @@ function LeaderboardPage() {
             </div>
           ))}
           {!board.entries.length && <p className="muted">No scores yet.</p>}
-        </div>
-        {data.tripStandings && (
+        </div>}
+        {boardView === 'round' && data.tripStandings && (
           <div>
             <h2 className="screen-title" style={{ fontSize: 28, color: '#fff' }}>Trip standing</h2>
             {data.tripStandings.map((round) => (
@@ -935,7 +1052,7 @@ function LeaderboardPage() {
             ))}
           </div>
         )}
-        {board.blackoutActive && session?.organiserToken && (
+        {boardView === 'round' && board.blackoutActive && session?.organiserToken && (
           <div className="stack">
             <h3>Reveal the final board</h3>
             <input value={revealPin} onChange={(e) => setRevealPin(e.target.value)} placeholder="Organiser PIN" />
@@ -1332,6 +1449,13 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/start" element={<StartRoundPage />} />
+      <Route path="/society/new" element={<CreateSocietyPage />} />
+      <Route path="/s/:code/season" element={<SocietySeasonPage />} />
+      <Route path="/s/:code/roster" element={<SocietyRosterPage />} />
+      <Route path="/s/:code/rounds" element={<SocietyRoundsPage />} />
+      <Route path="/s/:code/admin" element={<SocietyAdminPage />} />
+      <Route path="/s/:code/start" element={<SocietyStartRoundPage />} />
+      <Route path="/s/:code" element={<SocietySeasonPage />} />
       <Route path="/e/:code/join" element={<JoinPage />} />
       <Route path="/e/:code/scorecard" element={<ScorecardPage />} />
       <Route path="/e/:code/leaderboard" element={<LeaderboardPage />} />

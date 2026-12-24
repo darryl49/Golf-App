@@ -4,6 +4,20 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { COURSES, defaultTeeId, findTee } from './data/courses.js';
 import { createDemoTrip, DEMO_CODE, DEMO_PIN, ensureDemoTrip } from './demo.js';
+import { createDemoSociety, DEMO_SOCIETY_CODE, DEMO_SOCIETY_PIN, ensureDemoSociety } from './societyDemo.js';
+import {
+  addSocietyMember,
+  buildSeasonLeaderboard,
+  createSociety,
+  createSocietyRound,
+  getSocietyByCode,
+  isSocietyAdmin,
+  listSocietyMembers,
+  lookupJoinCode,
+  removeSocietyMember,
+  societyPayload,
+  updateSocietyMember,
+} from './societyService.js';
 import {
   buildEventPayload,
   getCourse,
@@ -38,6 +52,23 @@ function isOrganiser(event, req) {
 function requireOrganiser(event, req, res) {
   if (!isOrganiser(event, req)) {
     res.status(403).json({ error: 'Organiser PIN required.' });
+    return false;
+  }
+  return true;
+}
+
+function requireSociety(db, req, res) {
+  const society = getSocietyByCode(db, req.params.code);
+  if (!society) {
+    res.status(404).json({ error: 'No society found for that code.' });
+    return null;
+  }
+  return society;
+}
+
+function requireSocietyAdmin(society, req, res) {
+  if (!isSocietyAdmin(society, req)) {
+    res.status(403).json({ error: 'Society Admin PIN required.' });
     return false;
   }
   return true;
@@ -78,6 +109,134 @@ export function createApp(db) {
     res.json({ code: event.code, pin: DEMO_PIN, name: event.name });
   });
 
+  app.post('/api/demo-society', (_req, res) => {
+    const society = createDemoSociety(db);
+    res.json({
+      code: society.code,
+      pin: DEMO_SOCIETY_PIN,
+      name: society.name,
+    });
+  });
+
+  app.get('/api/demo-society', (_req, res) => {
+    const society = ensureDemoSociety(db);
+    res.json({ code: society.code, pin: DEMO_SOCIETY_PIN, name: society.name });
+  });
+
+  app.get('/api/join/:code', (req, res) => {
+    const found = lookupJoinCode(db, req.params.code);
+    if (!found) {
+      res.status(404).json({ error: 'No round or society found for that code.' });
+      return;
+    }
+    res.json(found);
+  });
+
+  app.post('/api/societies', (req, res) => {
+    const created = createSociety(db, req.body || {});
+    res.json({
+      code: created.society.code,
+      pin: created.pin,
+      organiserToken: created.adminToken,
+      societyId: created.society.id,
+      name: created.society.name,
+      seasonYear: created.society.season_year,
+    });
+  });
+
+  app.post('/api/societies/:code/admin', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    if (String(req.body?.pin || '') !== String(society.admin_pin)) {
+      res.status(403).json({ error: 'That Society Admin PIN is not correct.' });
+      return;
+    }
+    res.json({ organiserToken: society.admin_token, code: society.code });
+  });
+
+  app.get('/api/societies/:code', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    res.json(societyPayload(db, society, {
+      admin: isSocietyAdmin(society, req),
+      year: req.query.year,
+    }));
+  });
+
+  app.get('/api/societies/:code/season', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    res.json({
+      society: {
+        code: society.code,
+        name: society.name,
+        seasonYear: society.season_year,
+        scoringRule: society.scoring_rule,
+        bestN: society.best_n,
+      },
+      ...buildSeasonLeaderboard(db, society, req.query.year),
+    });
+  });
+
+  app.get('/api/societies/:code/members', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    res.json({ members: listSocietyMembers(db, society.id) });
+  });
+
+  app.post('/api/societies/:code/members', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    if (!requireSocietyAdmin(society, req, res)) return;
+    addSocietyMember(db, society, req.body || {});
+    res.json(societyPayload(db, society, { admin: true, year: req.body?.year }));
+  });
+
+  app.put('/api/societies/:code/members/:memberId', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    if (!requireSocietyAdmin(society, req, res)) return;
+    const updated = updateSocietyMember(db, society, req.params.memberId, req.body || {});
+    if (!updated) {
+      res.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    res.json(societyPayload(db, society, { admin: true, year: req.body?.year }));
+  });
+
+  app.delete('/api/societies/:code/members/:memberId', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    if (!requireSocietyAdmin(society, req, res)) return;
+    const removed = removeSocietyMember(db, society, req.params.memberId);
+    if (!removed) {
+      res.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    res.json(societyPayload(db, society, { admin: true }));
+  });
+
+  app.post('/api/societies/:code/rounds', (req, res) => {
+    const society = requireSociety(db, req, res);
+    if (!society) return;
+    if (!requireSocietyAdmin(society, req, res)) return;
+    try {
+      const created = createSocietyRound(db, society, req.body || {});
+      res.json({
+        ...societyPayload(db, society, { admin: true }),
+        round: {
+          code: created.code,
+          roundId: created.roundId,
+          organiserToken: created.organiserToken,
+          pin: created.pin,
+          playingCount: created.playingCount,
+        },
+      });
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not start that round.' });
+    }
+  });
+
   app.post('/api/events', (req, res) => {
     const name = String(req.body?.name || 'Society Day').trim();
     const kind = req.body?.kind === 'trip' ? 'trip' : 'day';
@@ -101,17 +260,17 @@ export function createApp(db) {
     `).run(eventId, code, name, kind, pin, organiserToken, req.body?.blackoutAfterHole ?? 15, roundId, now);
 
     db.prepare(`
-      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player)
-      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
-    `).run(roundId, eventId, kind === 'trip' ? 'Round 1' : 'Society Round', courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer);
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+    `).run(roundId, eventId, kind === 'trip' ? 'Round 1' : 'Society Round', courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer, now.slice(0, 10));
 
     if (kind === 'trip' && Number(req.body?.rounds) > 1) {
       const total = Math.min(6, Number(req.body.rounds));
       for (let n = 2; n <= total; n += 1) {
         db.prepare(`
-          INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id('rnd_'), eventId, `Round ${n}`, n, courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer);
+          INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(id('rnd_'), eventId, `Round ${n}`, n, courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer, now.slice(0, 10));
       }
     }
 
@@ -426,8 +585,8 @@ export function createApp(db) {
     const course = getCourse(db, courseId);
     const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
     db.prepare(`
-      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       roundId,
       event.id,
@@ -439,6 +598,7 @@ export function createApp(db) {
       format.sourceText,
       organiserFields.handicapAllowance,
       organiserFields.minDrivesPerPlayer,
+      String(req.body?.playedOn || new Date().toISOString()).slice(0, 10),
     );
     db.prepare('UPDATE events SET kind = ?, current_round_id = ? WHERE id = ?').run('trip', roundId, event.id);
     res.json(buildEventPayload(db, getEventByCode(db, event.code), { roundId, organiser: true }));
@@ -491,4 +651,4 @@ export function createApp(db) {
   return app;
 }
 
-export { DEMO_CODE, DEMO_PIN };
+export { DEMO_CODE, DEMO_PIN, DEMO_SOCIETY_CODE, DEMO_SOCIETY_PIN };
