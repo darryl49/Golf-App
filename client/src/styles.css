@@ -276,6 +276,9 @@ textarea { min-height: 96px; resize: vertical; }
   font-size: 22px;
   font-weight: 700;
 }
+.hole-step:disabled {
+  opacity: 0.35;
+}
 
 .player-card { background: var(--white); border-radius: 8px; padding: 14px; }
 .player-card.counting { outline: 3px solid var(--rough); }
