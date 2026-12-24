@@ -504,3 +504,16 @@ textarea { min-height: 96px; resize: vertical; }
 .amend-box, .confirm-box { padding-top: 4px; }
 .amend-box p, .confirm-box p { margin: 0; }
 .roster-toggle { min-height: 56px; }
+.slot-picker {
+  background: var(--white);
+  border: 2px solid var(--rough);
+  border-radius: 8px;
+  padding: 12px;
+}
+.slot-picker h4 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.slot-picker .slot-btn { background: var(--scorecard); }
