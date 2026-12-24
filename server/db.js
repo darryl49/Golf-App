@@ -77,6 +77,24 @@ function ensureGroupColumns(db) {
   if (!columns.includes('in_fourball_pairs')) {
     db.exec('ALTER TABLE groups ADD COLUMN in_fourball_pairs INTEGER NOT NULL DEFAULT 0');
   }
+  if (!columns.includes('side_comp_format')) {
+    db.exec(`ALTER TABLE groups ADD COLUMN side_comp_format TEXT NOT NULL DEFAULT 'off'`);
+    const rows = db.prepare(`
+      SELECT g.id AS id, g.in_fourball_pairs AS inFourballPairs, r.format_json AS formatJson
+      FROM groups g
+      JOIN rounds r ON r.id = g.round_id
+    `).all();
+    const update = db.prepare('UPDATE groups SET side_comp_format = ? WHERE id = ?');
+    for (const row of rows) {
+      if (!row.inFourballPairs) continue;
+      const format = parseJson(row.formatJson, {});
+      const pairFormat = format.competition === 'pairs'
+        || format.family === 'vegas'
+        || format.family === 'sixes'
+        || format.family === 'pairs_betterball';
+      if (!pairFormat) update.run('pairs_betterball_stableford', row.id);
+    }
+  }
 }
 
 function ensureRoundHandicapOverrides(db) {

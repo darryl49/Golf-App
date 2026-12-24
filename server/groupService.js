@@ -10,6 +10,13 @@ import {
   pairsFromPair1,
   swapPairs,
 } from './pairs.js';
+import {
+  SIDE_COMP_BETTERBALL,
+  SIDE_COMP_OFF,
+  isSideCompOn,
+  normalizeSideCompFormat,
+  sideCompFromLegacy,
+} from './sideComp.js';
 
 const MAX_GROUP_SIZE = 4;
 
@@ -44,12 +51,14 @@ export function hydrateGroupPairs(group, format) {
   const stored = normalizePairs(playerIds, group.pair1Ids, group.pair2Ids);
   const pairFormat = isPairFormat(format);
   const playerOrder = pairFormat ? orderFromPairs(playerIds, stored.pair1, stored.pair2) : playerIds;
+  const sideCompFormat = sideCompFromLegacy(group);
   return {
     ...group,
     playerIds: playerOrder,
     pair1Ids: stored.pair1,
     pair2Ids: stored.pair2,
-    inFourballPairs: Boolean(group.inFourballPairs) || pairFormat,
+    sideCompFormat,
+    inFourballPairs: Boolean(group.inFourballPairs) || pairFormat || isSideCompOn(sideCompFormat),
   };
 }
 
@@ -65,6 +74,10 @@ function groupFromRow(row) {
     pair1Ids: pairs.pair1,
     pair2Ids: pairs.pair2,
     inFourballPairs: Boolean(row.in_fourball_pairs),
+    sideCompFormat: sideCompFromLegacy({
+      sideCompFormat: row.side_comp_format,
+      inFourballPairs: Boolean(row.in_fourball_pairs),
+    }),
   };
 }
 
@@ -94,23 +107,40 @@ function saveGroupPlayers(db, groupId, playerIds, pairs = null) {
   );
 }
 
-function saveGroupPairs(db, group, pairs, { reorderPlayers = false, inFourballPairs } = {}) {
+function persistSideComp(db, groupId, sideCompFormat) {
+  const format = normalizeSideCompFormat(sideCompFormat);
+  db.prepare(`
+    UPDATE groups
+    SET side_comp_format = ?, in_fourball_pairs = ?
+    WHERE id = ?
+  `).run(format, isSideCompOn(format) ? 1 : 0, groupId);
+  return format;
+}
+
+function saveGroupPairs(db, group, pairs, { reorderPlayers = false, inFourballPairs, sideCompFormat } = {}) {
   const nextPairs = normalizePairs(group.playerIds, pairs.pair1, pairs.pair2);
   const nextPlayers = reorderPlayers
     ? orderFromPairs(group.playerIds, nextPairs.pair1, nextPairs.pair2)
     : group.playerIds;
+  const nextSide = sideCompFormat == null
+    ? sideCompFromLegacy({
+      sideCompFormat: group.sideCompFormat,
+      inFourballPairs: inFourballPairs == null ? group.inFourballPairs : inFourballPairs,
+    })
+    : normalizeSideCompFormat(sideCompFormat);
   db.prepare(`
     UPDATE groups
-    SET player_ids_json = ?, pair1_ids_json = ?, pair2_ids_json = ?, in_fourball_pairs = ?
+    SET player_ids_json = ?, pair1_ids_json = ?, pair2_ids_json = ?, in_fourball_pairs = ?, side_comp_format = ?
     WHERE id = ?
   `).run(
     JSON.stringify(nextPlayers),
     JSON.stringify(nextPairs.pair1),
     JSON.stringify(nextPairs.pair2),
-    inFourballPairs == null ? (group.inFourballPairs ? 1 : 0) : (inFourballPairs ? 1 : 0),
+    isSideCompOn(nextSide) ? 1 : 0,
+    nextSide,
     group.id,
   );
-  return { playerIds: nextPlayers, ...nextPairs };
+  return { playerIds: nextPlayers, ...nextPairs, sideCompFormat: nextSide };
 }
 
 function findGroupForPlayer(groups, playerId) {
@@ -422,37 +452,51 @@ export function setFourballPairs(db, event, body = {}) {
     }
   }
 
-  const enableSide = body.inFourballPairs == null
-    ? (pairFormat ? true : (group.inFourballPairs || Boolean(body.pair1 || body.playerIds || body.playerId || body.swapPairs)))
-    : Boolean(body.inFourballPairs);
+  let nextSide = sideCompFromLegacy(group);
+  if (body.sideCompFormat != null) {
+    nextSide = normalizeSideCompFormat(body.sideCompFormat);
+  } else if (body.inFourballPairs != null) {
+    nextSide = body.inFourballPairs ? (isSideCompOn(group.sideCompFormat) ? group.sideCompFormat : SIDE_COMP_BETTERBALL) : SIDE_COMP_OFF;
+  }
 
   return saveGroupPairs(db, group, nextPairs, {
     reorderPlayers: pairFormat,
-    inFourballPairs: enableSide,
+    sideCompFormat: nextSide,
   });
 }
 
-export function setInFourballPairs(db, event, body = {}) {
+export function setSideCompetition(db, event, body = {}) {
   const round = ensureRound(db, event, body.roundId);
   const group = loadGroup(db, body.groupId, round.id);
-  if (!canSelectPairs(group.playerIds) && body.inFourballPairs) {
-    throw httpError('Need at least three players in the fourball to play in-fourball pairs.');
+  const requested = body.sideCompFormat != null
+    ? normalizeSideCompFormat(body.sideCompFormat)
+    : (body.inFourballPairs ? SIDE_COMP_BETTERBALL : SIDE_COMP_OFF);
+  if (isSideCompOn(requested) && !canSelectPairs(group.playerIds)) {
+    throw httpError('Need at least three players in the fourball to play a side competition.');
   }
-  const format = roundFormat(db, round);
-  if (isPairFormat(format)) {
-    db.prepare('UPDATE groups SET in_fourball_pairs = 1 WHERE id = ?').run(group.id);
-    return { inFourballPairs: true };
-  }
-  const enabled = Boolean(body.inFourballPairs);
-  db.prepare('UPDATE groups SET in_fourball_pairs = ? WHERE id = ?').run(enabled ? 1 : 0, group.id);
-  return { inFourballPairs: enabled };
+  const format = persistSideComp(db, group.id, requested);
+  return { sideCompFormat: format, inFourballPairs: isSideCompOn(format) };
+}
+
+export function setInFourballPairs(db, event, body = {}) {
+  return setSideCompetition(db, event, {
+    ...body,
+    sideCompFormat: body.sideCompFormat != null
+      ? body.sideCompFormat
+      : (body.inFourballPairs ? SIDE_COMP_BETTERBALL : SIDE_COMP_OFF),
+  });
 }
 
 export function applyPairAction(db, event, body = {}) {
   const action = String(body.action || '').trim();
   const tx = db.transaction(() => {
-    if (action === 'toggle-in-fourball-pairs' || (body.inFourballPairs != null && !action && !body.pair1 && !body.playerId && !body.swapPairs)) {
-      return setInFourballPairs(db, event, body);
+    if (
+      action === 'set-side-comp'
+      || action === 'toggle-in-fourball-pairs'
+      || (body.sideCompFormat != null && !action && !body.pair1 && !body.playerId && !body.swapPairs)
+      || (body.inFourballPairs != null && !action && !body.pair1 && !body.playerId && !body.swapPairs)
+    ) {
+      return setSideCompetition(db, event, body);
     }
     return setFourballPairs(db, event, body);
   });
@@ -510,7 +554,8 @@ export function applyFourballAction(db, event, body = {}) {
       case 'move-to-pair':
         return setFourballPairs(db, event, body);
       case 'toggle-in-fourball-pairs':
-        return setInFourballPairs(db, event, body);
+      case 'set-side-comp':
+        return setSideCompetition(db, event, body);
       case 'fill-ghost':
         return fillGhostSlot(db, event, body);
       case 'replace-ghost':

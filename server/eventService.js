@@ -13,11 +13,12 @@ import {
   recommendedAllowance,
   shotMap,
 } from './scoring/handicap.js';
-import { attachTeamHandicaps, publicLeaderboard, scoreInFourballPairs, scoreRound } from './scoring/engine.js';
+import { attachTeamHandicaps, publicLeaderboard, scoreInFourballPairs, scoreRound, scoreSideCompetition } from './scoring/engine.js';
 import { applyFormatOverrides, defaultFormat } from './scoring/parser.js';
 import { groupScoreMap, hydrateGroupPairs, isPairFormat, resolveRoundStatus, rosterForEvent } from './groupService.js';
 import { loadRoundPlayerTees, loadRoundPlayingOverrides } from './handicapService.js';
 import { canSelectPairs } from './pairs.js';
+import { isSideCompOn, sideCompFromLegacy, sideCompLabel } from './sideComp.js';
 
 function courseFromRow(row) {
   if (!row) return null;
@@ -80,6 +81,10 @@ function loadGroups(db, roundId) {
     pair1Ids: parsePairIds(g.pair1_ids_json),
     pair2Ids: parsePairIds(g.pair2_ids_json),
     inFourballPairs: Boolean(g.in_fourball_pairs),
+    sideCompFormat: sideCompFromLegacy({
+      sideCompFormat: g.side_comp_format,
+      inFourballPairs: Boolean(g.in_fourball_pairs),
+    }),
   }));
 }
 
@@ -386,21 +391,41 @@ export function buildEventPayload(db, event, options = {}) {
     unassignedPlayers: allocation.unassignedPlayers,
     unassignedMembers: allocation.unassignedMembers,
     groups: groups.map((g) => {
-      const showPairs = pairFormat || g.inFourballPairs;
+      const sideCompFormat = sideCompFromLegacy(g);
+      const sideOn = isSideCompOn(sideCompFormat);
+      const showPairs = pairFormat || sideOn;
       const pair1 = g.pair1Ids || [];
       const pair2 = g.pair2Ids || [];
       const slotPlayers = pairFormat ? g.playerIds : g.playerIds;
+      const ownCard = Boolean(organiser || g.id === viewerGroupId);
+      const blackoutOn = Boolean(!event.revealed && event.blackout_after_hole);
+      const sideMaxHole = blackoutOn && !ownCard ? event.blackout_after_hole : 18;
+      const sideScores = ownCard
+        ? (fullScored.resolvedScores || scored.resolvedScores || scores)
+        : (scored.resolvedScores || scores);
       let inFourball = scored.inFourballByGroup?.[g.id] || null;
-      if (g.inFourballPairs) {
+      if (g.inFourballPairs || pairFormat) {
         inFourball = scoreInFourballPairs({
-          group: g,
+          group: { ...g, sideCompFormat: pairFormat && !sideOn ? 'off' : sideCompFormat },
           players,
           holes: tee?.holes || [],
-          scores: scored.resolvedScores || scores,
+          scores: sideScores,
           format,
-          maxHole: 18,
+          maxHole: pairFormat && !sideOn ? sideMaxHole : 18,
         });
       }
+      const sideComp = sideOn
+        ? scoreSideCompetition({
+          group: { ...g, sideCompFormat },
+          players,
+          holes: tee?.holes || [],
+          scores: sideScores,
+          format,
+          maxHole: sideMaxHole,
+        })
+        : null;
+      if (sideOn) inFourball = sideComp;
+      const mainPairLive = pairFormat ? (scored.groups.find((sg) => sg.groupId === g.id) || fullScored.groups.find((sg) => sg.groupId === g.id)) : null;
       return {
         ...g,
         thru: scored.groups.find((sg) => sg.groupId === g.id)?.thru
@@ -432,9 +457,19 @@ export function buildEventPayload(db, event, options = {}) {
         }),
         pair1: showPairs || canSelectPairs(g.playerIds) ? pair1 : null,
         pair2: showPairs || canSelectPairs(g.playerIds) ? pair2 : null,
-        inFourballPairs: Boolean(g.inFourballPairs),
-        inFourball: g.inFourballPairs ? inFourball : null,
-        holes: (organiser || g.id === viewerGroupId)
+        inFourballPairs: sideOn || Boolean(pairFormat),
+        inFourball: (sideOn || pairFormat) ? inFourball : null,
+        sideCompFormat,
+        sideCompLabel: sideCompLabel(sideCompFormat),
+        sideComp,
+        mainPairLive: pairFormat && mainPairLive
+          ? {
+            scoring: format.family,
+            pairs: mainPairLive.pairs || null,
+            thru: mainPairLive.thru || 0,
+          }
+          : null,
+        holes: ownCard
           ? scorecardHolesForGroup(g, fullScored, format)
           : scorecardHolesForGroup(g, scored, format),
       };

@@ -6,6 +6,11 @@ import {
   stablefordPoints,
 } from './handicap.js';
 import { defaultPairs, matchPlayStatus, normalizePairs, pairLabel } from '../pairs.js';
+import {
+  SIDE_COMP_OFF,
+  scoreSideCompetition as scoreSideCompetitionHoles,
+  sideCompFromLegacy,
+} from '../sideComp.js';
 
 function playerById(players, id) {
   return players.find((p) => p.id === id);
@@ -527,6 +532,16 @@ function holeBetterball(results, pairIds) {
   return { members, complete, counting, holeScore };
 }
 
+export function scoreSideCompetition(args) {
+  return scoreSideCompetitionHoles({
+    ...args,
+    playerHoleResult,
+    holeScoreMap,
+    groupPairIds,
+    pairLabel,
+  });
+}
+
 export function scoreInFourballPairs({
   group,
   players,
@@ -535,6 +550,17 @@ export function scoreInFourballPairs({
   format,
   maxHole = 18,
 }) {
+  const sideCompFormat = sideCompFromLegacy(group);
+  if (sideCompFormat !== SIDE_COMP_OFF) {
+    return scoreSideCompetition({
+      group: { ...group, sideCompFormat },
+      players,
+      holes,
+      scores,
+      format,
+      maxHole,
+    });
+  }
   const scoreMap = scores instanceof Map ? scores : holeScoreMap(scores || []);
   const { pair1: pair1Ids, pair2: pair2Ids } = groupPairIds(group);
   const vegas = format?.family === 'vegas';
@@ -712,9 +738,10 @@ export function scoreRound({
   const inFourballByGroup = {};
 
   for (const group of groups) {
-    if (group.inFourballPairs) {
+    const sideCompFormat = sideCompFromLegacy(group);
+    if (sideCompFormat !== SIDE_COMP_OFF || group.inFourballPairs) {
       inFourballByGroup[group.id] = scoreInFourballPairs({
-        group,
+        group: { ...group, sideCompFormat },
         players,
         holes,
         scores: scoreMap,

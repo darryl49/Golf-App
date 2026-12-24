@@ -532,6 +532,19 @@ textarea { min-height: 96px; resize: vertical; }
 .slot-picker .slot-btn { background: var(--scorecard); }
 
 .pair-picker { padding-top: 4px; }
+.pair-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pair-actions .btn.ghost { width: 100%; min-height: 48px; }
+.pair-actions .btn.ghost.side-on {
+  background: var(--rough);
+  color: var(--white);
+  border-color: var(--rough);
+}
+.side-comp-picker .slot-btn { min-height: 64px; }
+.side-comp-status p { margin: 6px 0 0; }
 .pair-groups {
   display: grid;
   grid-template-columns: 1fr 1fr;

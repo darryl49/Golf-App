@@ -303,7 +303,7 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
         </div>
         <p className="muted">
           Tap an empty slot to pick a player, or tap a player then tap a slot. Playing Handicaps use this round’s course, tee and allowance.
-          {pairFormat ? ' Select Pair 1 and Pair 2 inside each fourball.' : ' You can also set Pair 1 and Pair 2 for an in-fourball pairs game.'}
+          {pairFormat ? ' Select Pair 1 and Pair 2 inside each fourball, and add a side competition if you want one.' : ' You can also set Pair 1 and Pair 2 and choose a side competition for the fourball.'}
         </p>
         <div className="pill-row">
           <button type="button" className="chip" disabled={busy} onClick={addFourball}>

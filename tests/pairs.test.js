@@ -209,9 +209,9 @@ test('in-fourball pairs scores a side match without changing a singles leaderboa
   const live = scored.inFourballByGroup.g1;
   assert.equal(live.pair1.total, 5);
   assert.equal(live.pair2.total, 4);
-  assert.equal(live.matchStatus, 'Pair 1 · 1 up');
+  assert.equal(live.matchStatus, 'Pair 1 · 5 pts · Pair 2 · 4 pts · Pair 1 by 1');
   assert.equal(live.holes[0].pair1Score, 3);
-  assert.equal(live.holes[1].status, 'Pair 1 · 1 up');
+  assert.match(live.holes[1].status, /Pair 1 by 1/);
 
   const fourball = scoreInFourballPairs({
     group: groups[0],
@@ -220,7 +220,7 @@ test('in-fourball pairs scores a side match without changing a singles leaderboa
     scores,
     format: parseFormat('Fourball best 2 Stableford, 85% handicap'),
   });
-  assert.equal(fourball.matchStatus, 'Pair 1 · 1 up');
+  assert.equal(fourball.matchStatus, 'Pair 1 · 5 pts · Pair 2 · 4 pts · Pair 1 by 1');
 });
 
 test('players can select pairs without the Organiser PIN and scores stay on the card', async () => {
@@ -321,13 +321,25 @@ test('Singles and Fourball best 2 can run in-fourball pairs without changing the
         roundId: singles.created.roundId,
         groupId: group.id,
         pair1: [byName.Ann.id, byName.Dee.id],
+        action: 'set-side-comp',
+        sideCompFormat: 'pairs_betterball_stableford',
       }),
     });
-    assert.equal(enabled.body.groups[0].inFourballPairs, true);
-    assert.equal(enabled.body.groups[0].inFourball.scoring, 'betterball');
-    assert.equal(enabled.body.leaderboard.entries.length, 4);
-    const afterTotals = Object.fromEntries(enabled.body.leaderboard.entries.map((entry) => [entry.name, entry.total]));
+    const withPairs = await json(`${url}/api/events/${singles.created.code}/pairs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roundId: singles.created.roundId,
+        groupId: group.id,
+        pair1: [byName.Ann.id, byName.Dee.id],
+      }),
+    });
+    assert.equal(withPairs.body.groups[0].sideCompFormat, 'pairs_betterball_stableford');
+    assert.equal(withPairs.body.groups[0].inFourball.scoring, 'pairs_betterball_stableford');
+    assert.equal(withPairs.body.leaderboard.entries.length, 4);
+    const afterTotals = Object.fromEntries(withPairs.body.leaderboard.entries.map((entry) => [entry.name, entry.total]));
     assert.deepEqual(afterTotals, beforeTotals);
+    assert.equal(enabled.res.status, 200);
 
     const bestTwo = await createFourPlayerRound(url, 'Fourball best 2 Stableford, 85% handicap, best two scores count');
     const bestGroup = bestTwo.event.groups[0];
@@ -341,9 +353,10 @@ test('Singles and Fourball best 2 can run in-fourball pairs without changing the
         roundId: bestTwo.created.roundId,
         groupId: bestGroup.id,
         pair1: [bestNames.Ann.id, bestNames.Cal.id],
+        sideCompFormat: 'pairs_betterball_stableford',
       }),
     });
-    assert.equal(toggled.body.groups[0].inFourballPairs, true);
+    assert.equal(toggled.body.groups[0].sideCompFormat, 'pairs_betterball_stableford');
     assert.deepEqual(toggled.body.groups[0].pair1, [bestNames.Ann.id, bestNames.Cal.id]);
     assert.equal(toggled.body.leaderboard.entries[0].total, bestBefore.body.leaderboard.entries[0].total);
     assert.equal(toggled.body.leaderboard.entries.length, bestBefore.body.leaderboard.entries.length);
@@ -426,6 +439,8 @@ test('opening an older database adds pair columns without wiping rounds or score
   assert.equal(columns.includes('pair1_ids_json'), true);
   assert.equal(columns.includes('pair2_ids_json'), true);
   assert.equal(columns.includes('in_fourball_pairs'), true);
+  assert.equal(columns.includes('side_comp_format'), true);
+  assert.equal(db.prepare('SELECT side_comp_format FROM groups WHERE id = ?').get('grp1').side_comp_format, 'off');
   assert.equal(db.prepare('SELECT player_ids_json FROM groups WHERE id = ?').get('grp1').player_ids_json, '["p1","p2","p3","p4"]');
   assert.equal(db.prepare('SELECT gross FROM scores WHERE player_id = ?').get('p1').gross, 4);
   db.close();
