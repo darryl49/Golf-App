@@ -15,18 +15,22 @@
   line-height: 1.3;
   font-size: 17px;
   font-weight: 500;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
 html, body, #root { min-height: 100%; margin: 0; }
+html { color-scheme: light; }
 body { background: var(--scorecard); color: var(--scoreboard); }
 
 button, input, select, textarea {
   font: inherit;
   font-variation-settings: "wdth" 100;
+}
+button {
+  cursor: pointer;
   color: inherit;
 }
-button { cursor: pointer; }
 
 h1, h2, .hero-num, .screen-title, .leader-score.lead {
   font-weight: 800;
@@ -123,11 +127,41 @@ label.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600;
 input, select, textarea {
   width: 100%;
   border: 2px solid var(--dew);
-  background: var(--white);
+  background-color: #FFFFFF;
+  color: #14201B;
+  -webkit-text-fill-color: #14201B;
+  caret-color: #14201B;
   border-radius: 8px;
   padding: 12px;
   font-size: 17px;
+  line-height: 1.3;
   min-height: 48px;
+  color-scheme: light;
+}
+input::placeholder,
+textarea::placeholder {
+  color: #4B5C53;
+  -webkit-text-fill-color: #4B5C53;
+  opacity: 1;
+}
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: #4B5C53;
+  -webkit-text-fill-color: #4B5C53;
+}
+select option {
+  color: #14201B;
+  background-color: #FFFFFF;
+}
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: #14201B;
+  caret-color: #14201B;
+  box-shadow: 0 0 0 1000px #FFFFFF inset;
 }
 textarea { min-height: 96px; resize: vertical; }
 
