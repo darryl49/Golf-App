@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, clearSession, loadSession, saveSession } from './api.js';
+import { isTypingTarget, sessionForRoute, shouldSkipEventRefresh } from './eventRefresh.js';
+import { resolveScorecardGroup, resolveTeeHole, scorecardLoadState, scorecardPlayers, asArray } from './scorecardState.js';
 import { FlagMark, Wordmark } from './brand/Logo.jsx';
 import {
   CreateSocietyPage,
@@ -59,11 +61,13 @@ function useSession() {
 function useEvent(session, roundId) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const dataRef = useRef(null);
+  dataRef.current = data;
 
   const refresh = async () => {
     if (!session?.code) return;
     const active = typeof document !== 'undefined' ? document.activeElement : null;
-    if (active && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) return;
+    if (shouldSkipEventRefresh({ typing: isTypingTarget(active), hasData: Boolean(dataRef.current) })) return;
     try {
       const payload = await api.event(session.code, { roundId: roundId || session.roundId, groupId: session.groupId });
       setData(payload);
@@ -74,6 +78,9 @@ function useEvent(session, roundId) {
   };
 
   useEffect(() => {
+    setData(null);
+    setError('');
+    dataRef.current = null;
     refresh();
     const timer = setInterval(refresh, 3500);
     return () => clearInterval(timer);
@@ -322,7 +329,7 @@ function Landing() {
     setError('');
     try {
       const demo = await api.demo();
-      update({ code: demo.code, demoPin: demo.pin });
+      update({ code: demo.code, demoPin: demo.pin, groupId: null, playerId: null, roundId: null });
       navigate(`/e/${demo.code}/join`);
     } catch (err) {
       setError(err.message);
@@ -481,7 +488,14 @@ function StartRoundPage() {
         scrambleUseTeamSplit: preview?.family === 'scramble' ? scrambleUseTeamSplit : false,
         rounds: create.kind === 'trip' ? 2 : 1,
       });
-      update({ code: created.code, organiserToken: created.organiserToken, demoPin: created.pin });
+      update({
+        code: created.code,
+        organiserToken: created.organiserToken,
+        demoPin: created.pin,
+        groupId: null,
+        playerId: null,
+        roundId: created.roundId || null,
+      });
       navigate(`/e/${created.code}/organiser`);
     } catch (err) {
       setError(err.message);
@@ -694,34 +708,56 @@ function RoundSwitcher({ data, update, dark }) {
 function ScorecardPage() {
   const { code } = useParams();
   const { session, update } = useSession();
-  const { data, error, setData } = useEvent(session?.code === code ? session : { ...session, code });
+  const eventSession = sessionForRoute(session, code);
+  const { data, error, setData } = useEvent(eventSession);
   const [hole, setHole] = useState(1);
   const [pairMessage, setPairMessage] = useState('');
-  const group = data?.groups.find((g) => g.id === session?.groupId) || data?.groups[0];
-  const teeHole = data?.tee?.holes.find((h) => h.number === hole);
-  const format = data?.round.format;
+  const group = resolveScorecardGroup(data, eventSession);
+  const teeHole = resolveTeeHole(data, hole);
+  const format = data?.round?.format;
+  const loadState = scorecardLoadState({ data, error, session: eventSession, group, teeHole });
 
   const scoresForHole = useMemo(() => {
     const map = {};
-    (data?.scores || []).forEach((s) => {
+    asArray(data?.scores).forEach((s) => {
       if (s.hole === hole) map[s.playerId] = s;
     });
     return map;
   }, [data, hole]);
 
-  const teamHole = (data?.teamHoles || []).find((t) => t.groupId === group?.id && t.hole === hole);
+  const teamHole = asArray(data?.teamHoles).find((t) => t.groupId === group?.id && t.hole === hole);
   const drivePlayerId = format?.family === 'scramble'
     ? teamHole?.drivePlayerId
-    : group?.playerIds.find((id) => scoresForHole[id]?.driveUsed);
+    : asArray(group?.playerIds).find((id) => scoresForHole[id]?.driveUsed);
 
-  if (!session?.groupId) return <Navigate to={`/e/${code}/join`} />;
-  if (error) return <Shell hideTop><div className="page"><p className="error">{error}</p></div></Shell>;
-  if (!data || !group || !teeHole) return <Shell hideTop><div className="page"><p>Loading scorecard</p></div></Shell>;
+  if (loadState === 'join') return <Navigate to={`/e/${code}/join`} />;
+  if (loadState === 'error') return <Shell hideTop><div className="page"><p className="error">{error || 'The Scorecard could not be loaded.'}</p></div></Shell>;
+  if (loadState === 'loading') return <Shell hideTop><div className="page"><p>Loading scorecard</p></div></Shell>;
+  if (loadState === 'no-groups') {
+    return (
+      <Shell hideTop>
+        <div className="page stack">
+          <p>The Organiser is still allocating fourballs.</p>
+          <Link to={`/e/${code}/join`} className="btn" style={{ textDecoration: 'none', display: 'grid', placeItems: 'center' }}>Open join</Link>
+        </div>
+      </Shell>
+    );
+  }
+  if (loadState === 'no-tee') {
+    return (
+      <Shell hideTop>
+        <div className="page stack">
+          <p className="error">This round has no course card yet, so the Scorecard cannot show hole pars.</p>
+          <Link to={`/e/${code}/join`} className="btn" style={{ textDecoration: 'none', display: 'grid', placeItems: 'center' }}>Back to join</Link>
+        </div>
+      </Shell>
+    );
+  }
 
-  const players = group.playerIds.map((id) => data.players.find((p) => p.id === id)).filter(Boolean);
-  const groupScore = data.leaderboard.groups.find((g) => g.groupId === group.id)
-    || data.leaderboard.groups.find((g) => String(g.groupId).startsWith(group.id));
-  const holeResult = data.round.status === 'setup' ? null : groupScore?.holes?.find((h) => h.hole === hole);
+  const players = scorecardPlayers(group, data.players);
+  const groupScore = asArray(data.leaderboard?.groups).find((g) => g.groupId === group.id)
+    || asArray(data.leaderboard?.groups).find((g) => String(g.groupId).startsWith(group.id));
+  const holeResult = data.round.status === 'setup' ? null : asArray(groupScore?.holes).find((h) => h.hole === hole);
 
   const save = async (nextScores, nextDrive = drivePlayerId, teamGross = teamHole?.gross) => {
     if (data.round.status === 'setup') return;
@@ -1270,7 +1306,7 @@ function HandicapsPage() {
 function OrganiserPage() {
   const { code } = useParams();
   const { session, update } = useSession();
-  const { data, refresh, setData } = useEvent({ ...(session || {}), code });
+  const { data, refresh, setData } = useEvent(sessionForRoute(session, code) || { code });
   const [pin, setPin] = useState('');
   const [text, setText] = useState('');
   const [preview, setPreview] = useState(null);

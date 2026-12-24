@@ -159,7 +159,7 @@ export function hydrateRound(db, event, round) {
       manualPlayingHandicap,
       playingHandicap,
       playingHandicapManual: manualPlayingHandicap != null,
-      shots: tee ? shotMap(playingHandicap, tee.holes) : [],
+      shots: tee ? shotMap(playingHandicap, tee.holes || []) : [],
     };
   });
   let groups = loadGroups(db, round.id).map((group) => hydrateGroupPairs(group, format));
@@ -205,6 +205,11 @@ export function buildEventPayload(db, event, options = {}) {
 
   const rounds = db.prepare('SELECT * FROM rounds WHERE event_id = ? ORDER BY round_number ASC').all(event.id);
   const currentRound = rounds.find((r) => r.id === (roundId || event.current_round_id)) || rounds[0];
+  if (!currentRound) {
+    const error = new Error('This event has no round yet.');
+    error.status = 404;
+    throw error;
+  }
   const { format, course, tee, players, groups, scores, teamHoles, scored } = scoreEventRound(db, event, currentRound);
   const allocation = rosterForEvent(db, event, players, groups);
   const scoreCounts = groupScoreMap(db, currentRound.id);

@@ -572,6 +572,9 @@ export function SocietyStartRoundPage() {
               organiserToken: payload.round.organiserToken,
               demoPin: payload.round.pin,
               societyCode: code,
+              groupId: null,
+              playerId: null,
+              roundId: payload.round.roundId || null,
             });
             navigate(`/e/${payload.round.code}/organiser`);
           } catch (err) {

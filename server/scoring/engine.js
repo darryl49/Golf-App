@@ -146,7 +146,20 @@ function applyGhostScores({
   return resolved;
 }
 
-function playerHoleResult(player, hole, scoreRow) {
+function playerHoleResult(player, hole, scoreRow, playerId = player?.id) {
+  if (!player) {
+    return {
+      playerId,
+      hole: hole?.number,
+      par: hole?.par,
+      strokeIndex: hole?.strokeIndex,
+      shots: 0,
+      gross: scoreRow?.gross ?? null,
+      net: null,
+      points: null,
+      driveUsed: Boolean(scoreRow?.driveUsed),
+    };
+  }
   const shots = shotsOnHole(player.playingHandicap, hole.strokeIndex);
   const gross = scoreRow?.gross ?? null;
   const net = gross == null ? null : netScore(gross, shots);
@@ -228,7 +241,7 @@ function scoreVegasGroup({ group, players, holes, scoreMap, format, maxHole }) {
 
   for (const hole of holes) {
     if (hole.number > maxHole) break;
-    const results = ids.map((id) => playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`)));
+    const results = ids.map((id) => playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`), id));
     const p1 = pair1Ids.map((id) => results.find((r) => r.playerId === id));
     const p2 = pair2Ids.map((id) => results.find((r) => r.playerId === id));
     const ready = pair1Ids.length === 2
@@ -328,7 +341,7 @@ function scorePairsBetterballGroup({ group, players, holes, scoreMap, maxHole })
 
   for (const hole of holes) {
     if (hole.number > maxHole) break;
-    const results = group.playerIds.map((id) => playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`)));
+    const results = group.playerIds.map((id) => playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`), id));
     const countingPlayerIds = [];
     const pairRows = {};
 
@@ -385,7 +398,7 @@ function scorePairsBetterballGroup({ group, players, holes, scoreMap, maxHole })
 function scoreTeamHole({ format, hole, group, players, scoreMap, teamMap }) {
   const results = group.playerIds.map((id) => {
     const player = playerById(players, id);
-    return playerHoleResult(player, hole, scoreMap.get(`${id}:${hole.number}`));
+    return playerHoleResult(player, hole, scoreMap.get(`${id}:${hole.number}`), id);
   });
 
   const countBest = countBestForHole(format, hole);
@@ -523,7 +536,7 @@ export function scoreInFourballPairs({
   for (const hole of holes || []) {
     if (hole.number > maxHole) break;
     const results = (group.playerIds || []).map((id) => (
-      playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`))
+      playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`), id)
     ));
 
     let pair1Score = null;
@@ -616,7 +629,7 @@ function scoreSixesGroup({ group, players, holes, scoreMap, maxHole }) {
   for (const hole of holes) {
     if (hole.number > maxHole) break;
     const pairing = sixesPairs(group.playerIds, hole.number);
-    const results = group.playerIds.map((id) => playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`)));
+    const results = group.playerIds.map((id) => playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`), id));
     const best = (ids) => bestNSum(ids.map((id) => results.find((r) => r.playerId === id)?.points), 1);
     const p1 = best(pairing.pair1);
     const p2 = best(pairing.pair2);
@@ -819,7 +832,7 @@ export function scoreRound({
         const playerHoles = [];
         for (const hole of holes) {
           if (hole.number > visibleMax) break;
-          const result = playerHoleResult(player, hole, scoreMap.get(`${pid}:${hole.number}`));
+          const result = playerHoleResult(player, hole, scoreMap.get(`${pid}:${hole.number}`), pid);
           playerHoles.push(result);
           if (result.gross == null) break;
           thru = hole.number;
