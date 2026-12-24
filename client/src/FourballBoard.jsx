@@ -1,5 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
+import {
+  assignBodyFromCandidate,
+  emptySlotLabel,
+  slotPickerCandidates,
+} from './fourballPicker.js';
 import {
   filterByName,
   substituteCandidates,
@@ -74,6 +79,79 @@ function SubstitutePicker({
   );
 }
 
+function SlotPlayerPicker({
+  slotLabel,
+  query,
+  onQuery,
+  candidates,
+  busy,
+  onPick,
+  onCancel,
+}) {
+  return (
+    <div
+      className="stack slot-picker"
+      onClick={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <div className="spread">
+        <h4>Pick a player for {slotLabel}</h4>
+        <button type="button" className="chip" onClick={onCancel}>Cancel</button>
+      </div>
+      <label className="field">Choose a player
+        <select
+          defaultValue=""
+          disabled={busy || !candidates.length}
+          aria-label={`Choose a player for ${slotLabel}`}
+          onChange={(event) => {
+            const candidate = candidates.find((item) => item.key === event.target.value);
+            event.target.value = '';
+            if (candidate) onPick(candidate);
+          }}
+        >
+          <option value="">{candidates.length ? 'Choose a player' : 'No players available'}</option>
+          {candidates.map((candidate) => (
+            <option key={candidate.key} value={candidate.key}>
+              {candidate.name}{candidate.isGhost ? ' · Ghost' : ''} · Index {candidate.handicapIndex}
+              {candidate.kind === 'member' ? ' · Society roster' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">Search players by name
+        <input
+          value={query}
+          onChange={(e) => onQuery(e.target.value)}
+          placeholder="Search players by name"
+          aria-label="Search players by name"
+        />
+      </label>
+      {!candidates.length && (
+        <p className="muted">
+          {query.trim()
+            ? 'No player matches that name.'
+            : 'No unassigned players or Society roster members are available. Drop a player or add a guest.'}
+        </p>
+      )}
+      {candidates.map((candidate) => (
+        <button
+          type="button"
+          key={candidate.key}
+          className="slot-btn"
+          disabled={busy}
+          onClick={() => onPick(candidate)}
+        >
+          <strong>{candidate.name}{candidate.isGhost ? ' · Ghost' : ''}</strong>
+          <span className="desc">
+            Handicap index {candidate.handicapIndex}
+            {candidate.kind === 'member' ? ' · Society roster' : ' · This round'}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function FourballBoard({ code, data, setData, setMessage }) {
   const pairFormat = Boolean(data.round?.pairFormat);
   const [selected, setSelected] = useState(null);
@@ -83,6 +161,9 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
   const [busy, setBusy] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [rosterQuery, setRosterQuery] = useState('');
+  const [picker, setPicker] = useState(null);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const pickerRef = useRef(null);
 
   const unassignedPlayers = useMemo(
     () => filterByName(data.unassignedPlayers || [], ''),
@@ -97,6 +178,14 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
     [rosterWaiting, rosterQuery],
   );
   const tripPlayers = unassignedPlayers.filter((player) => !player.societyMemberId);
+  const pickerCandidates = useMemo(
+    () => slotPickerCandidates({
+      unassignedPlayers,
+      unassignedMembers: data.unassignedMembers || [],
+      query: pickerQuery,
+    }),
+    [unassignedPlayers, data.unassignedMembers, pickerQuery],
+  );
 
   const selectedPlayer = useMemo(() => {
     if (!selected) return null;
@@ -106,6 +195,13 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
     }
     return selected;
   }, [selected, data.players]);
+
+  useEffect(() => {
+    if (!picker) return undefined;
+    const node = pickerRef.current;
+    if (node) node.scrollIntoView({ block: 'nearest' });
+    return undefined;
+  }, [picker]);
 
   const run = async (body, success) => {
     setBusy(true);
@@ -127,30 +223,51 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
     }
   };
 
-  const assignSelected = async (groupId, slot) => {
-    if (!selected) {
-      setTargetGroupId(groupId);
-      return;
-    }
-    const body = {
-      action: selected.playerId && selected.assignedGroupId ? 'move' : 'assign',
-      groupId,
-      toGroupId: groupId,
-      fromGroupId: selected.assignedGroupId || undefined,
-      slot,
-      playerId: selected.playerId || undefined,
-      memberId: selected.memberId && !selected.playerId ? selected.memberId : undefined,
-    };
-    if (selected.playerId && selected.assignedGroupId && selected.assignedGroupId !== groupId) {
+  const closePicker = () => {
+    setPicker(null);
+    setPickerQuery('');
+  };
+
+  const openSlotPicker = (groupId, slot) => {
+    setTargetGroupId(groupId);
+    setSelected(null);
+    setPicker({ groupId, slot });
+    setPickerQuery('');
+  };
+
+  const assignCandidate = async (candidate, groupId, slot) => {
+    const body = assignBodyFromCandidate(candidate, groupId, slot);
+    if (candidate?.playerId && candidate?.assignedGroupId && candidate.assignedGroupId !== groupId) {
       body.action = 'move';
-    } else if (selected.playerId && selected.assignedGroupId === groupId) {
+      body.fromGroupId = candidate.assignedGroupId;
+      body.toGroupId = groupId;
+    } else if (candidate?.playerId && candidate?.assignedGroupId === groupId) {
       setSelected(null);
-      return;
-    } else {
-      body.action = 'assign';
+      closePicker();
+      return null;
     }
     const payload = await run(body, 'Fourball updated. Handicaps are ready.');
-    if (payload) setSelected(null);
+    if (payload) {
+      setSelected(null);
+      closePicker();
+    }
+    return payload;
+  };
+
+  const assignSelected = async (groupId, slot) => {
+    if (!selected) {
+      openSlotPicker(groupId, slot);
+      return;
+    }
+    await assignCandidate(selected, groupId, slot);
+  };
+
+  const pickFromList = async (candidate) => {
+    if (picker) {
+      await assignCandidate(candidate, picker.groupId, picker.slot);
+      return;
+    }
+    setSelected(candidate);
   };
 
   const pickSubstitute = (group, candidate) => {
@@ -164,6 +281,17 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
     }, 'Player substituted. Handicaps recalculated.');
   };
 
+  const addFourball = async () => {
+    const previousIds = new Set((data.groups || []).map((group) => group.id));
+    const payload = await run({ action: 'add-group' }, 'Fourball added. Pick a player for the empty slot.');
+    const added = payload?.groups?.find((group) => !previousIds.has(group.id));
+    if (!added) return;
+    setTargetGroupId(added.id);
+    setSelected(null);
+    setPicker({ groupId: added.id, slot: 0 });
+    setPickerQuery('');
+  };
+
   return (
     <div className="stack">
       <div className="card stack">
@@ -172,11 +300,11 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
           <span className="badge">{data.round.status === 'setup' ? 'Setup' : 'Live'}</span>
         </div>
         <p className="muted">
-          Tap a player, then tap a fourball slot. Playing Handicaps use this round’s course, tee and allowance.
+          Tap an empty slot to pick a player, or tap a player then tap a slot. Playing Handicaps use this round’s course, tee and allowance.
           {pairFormat ? ' Pair 1 is A and B. Pair 2 is C and D.' : ''}
         </p>
         <div className="pill-row">
-          <button type="button" className="chip" disabled={busy} onClick={() => run({ action: 'add-group' }, 'Fourball added.')}>
+          <button type="button" className="chip" disabled={busy} onClick={addFourball}>
             Add a fourball
           </button>
           <button
@@ -188,6 +316,7 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
               try {
                 setData(await api.autoGroups(code, data.round.id));
                 setMessage('Unassigned players filled into fourballs.');
+                closePicker();
               } catch (err) {
                 setMessage(err.message);
               } finally {
@@ -208,7 +337,8 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
             type="button"
             key={player.id}
             className={`slot-btn ${selected?.playerId === player.id ? 'selected' : ''}`}
-            onClick={() => setSelected({ ...player, playerId: player.id })}
+            disabled={busy}
+            onClick={() => pickFromList({ ...player, playerId: player.id, kind: 'player', id: player.id })}
           >
             <strong>{player.name}{player.isGhost ? ' · Ghost' : ''}</strong>
             <span className="desc">Index {player.handicapIndex} · Course {player.courseHandicap} · Playing {player.playingHandicap}</span>
@@ -243,7 +373,8 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
                     type="button"
                     key={member.memberId}
                     className={`slot-btn ${selected?.memberId === member.memberId ? 'selected' : ''}`}
-                    onClick={() => setSelected({ ...member, source: 'roster' })}
+                    disabled={busy}
+                    onClick={() => pickFromList({ ...member, source: 'roster', kind: 'member', id: member.memberId })}
                   >
                     <strong>{member.name}</strong>
                     <span className="desc">Handicap index {member.handicapIndex}</span>
@@ -269,10 +400,14 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
             const payload = await run({
               action: 'assign',
               groupId: targetGroupId,
+              slot: picker?.groupId === targetGroupId ? picker.slot : undefined,
               name: guest.name.trim(),
               handicapIndex: Number(guest.handicapIndex) || 18,
             }, 'Guest added to the fourball.');
-            if (payload) setGuest({ name: '', handicapIndex: 18 });
+            if (payload) {
+              setGuest({ name: '', handicapIndex: 18 });
+              closePicker();
+            }
           }}
         >
           Add guest to selected fourball
@@ -280,7 +415,11 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
       </div>
 
       {data.groups.map((group) => (
-        <div className={`card stack ${targetGroupId === group.id ? 'group-active' : ''}`} key={group.id}>
+        <div
+          className={`card stack ${targetGroupId === group.id ? 'group-active' : ''}`}
+          key={group.id}
+          id={`fourball-${group.id}`}
+        >
           <div className="spread">
             <h3>{group.name}</h3>
             <span className="badge">{group.playerIds.length}/4</span>
@@ -290,28 +429,48 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
           )}
           {(group.slots || []).map((slot) => {
             const player = slot.playerId ? data.players.find((item) => item.id === slot.playerId) : null;
+            const pickerOpen = picker?.groupId === group.id && picker?.slot === slot.slot && !slot.playerId;
             return (
-              <div className="slot-row" key={`${group.id}-${slot.slot}`}>
+              <div className="slot-row" key={`${group.id}-${slot.slot}`} ref={pickerOpen ? pickerRef : null}>
                 <button
                   type="button"
-                  className={`slot-btn ${selected?.playerId && selected.playerId === slot.playerId ? 'selected' : ''} ${!slot.playerId ? 'empty' : ''}`}
+                  className={`slot-btn ${selected?.playerId && selected.playerId === slot.playerId ? 'selected' : ''} ${!slot.playerId ? 'empty' : ''} ${pickerOpen ? 'selected' : ''}`}
                   onClick={() => {
                     setTargetGroupId(group.id);
                     if (!slot.playerId) {
                       assignSelected(group.id, slot.slot);
                       return;
                     }
+                    closePicker();
                     setSelected({ ...player, playerId: player.id, assignedGroupId: group.id, slot: slot.slot });
                   }}
                 >
-                  <strong>{pairFormat ? `${slot.label} · ` : ''}{slot.playerId ? playerLabel(player) : 'Tap to place a player'}</strong>
+                  <strong>
+                    {slot.playerId
+                      ? `${pairFormat || slot.label ? `${slot.label} · ` : ''}${playerLabel(player)}`
+                      : emptySlotLabel(slot, pairFormat)}
+                  </strong>
                   {player && (
                     <span className="desc">
                       Course {player.courseHandicap} · Playing {player.playingHandicap}
                       {player.scoreCount ? ` · ${player.scoreCount} scores` : ''}
                     </span>
                   )}
+                  {!player && !pickerOpen && (
+                    <span className="desc">{selected ? `Place ${selected.name}` : 'Tap to choose a player'}</span>
+                  )}
                 </button>
+                {pickerOpen && (
+                  <SlotPlayerPicker
+                    slotLabel={slot.label || 'this slot'}
+                    query={pickerQuery}
+                    onQuery={setPickerQuery}
+                    candidates={pickerCandidates}
+                    busy={busy}
+                    onPick={(candidate) => assignCandidate(candidate, group.id, slot.slot)}
+                    onCancel={closePicker}
+                  />
+                )}
                 {selectedPlayer?.assignedGroupId === group.id && selectedPlayer?.playerId === slot.playerId && (
                   <div className="stack amend-box">
                     <p>Amend {selectedPlayer.name}</p>

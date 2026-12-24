@@ -59,6 +59,8 @@ function useEvent(session, roundId) {
 
   const refresh = async () => {
     if (!session?.code) return;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (active && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) return;
     try {
       const payload = await api.event(session.code, { roundId: roundId || session.roundId, groupId: session.groupId });
       setData(payload);
