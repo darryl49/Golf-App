@@ -11,6 +11,7 @@ import {
   SocietyStartRoundPage,
 } from './Society.jsx';
 import FourballBoard from './FourballBoard.jsx';
+import PairPicker from './PairPicker.jsx';
 import ScoreSymbol from './brand/ScoreSymbol.jsx';
 import {
   IconGroups,
@@ -693,6 +694,7 @@ function ScorecardPage() {
   const { session, update } = useSession();
   const { data, error, setData } = useEvent(session?.code === code ? session : { ...session, code });
   const [hole, setHole] = useState(1);
+  const [pairMessage, setPairMessage] = useState('');
   const group = data?.groups.find((g) => g.id === session?.groupId) || data?.groups[0];
   const teeHole = data?.tee?.holes.find((h) => h.number === hole);
   const format = data?.round.format;
@@ -771,6 +773,18 @@ function ScorecardPage() {
         {data.round.status === 'setup' && (
           <div className="banner">This round is still in setup. Your fourball is allocated. Scoring opens when the Organiser starts the round.</div>
         )}
+        {(group.canSelectPairs || (group.playerIds || []).length >= 3) && (
+          <div className="card stack">
+            <PairPicker
+              code={code}
+              data={data}
+              group={group}
+              setData={setData}
+              setMessage={setPairMessage}
+            />
+            {pairMessage && <p className="muted">{pairMessage}</p>}
+          </div>
+        )}
         {data.event.blackoutAfterHole && hole > data.event.blackoutAfterHole && !data.event.revealed && (
           <div className="banner">Holes after {data.event.blackoutAfterHole} stay on your card. The live board stays locked until the Organiser reveals.</div>
         )}
@@ -833,39 +847,56 @@ function ScorecardPage() {
               <button className="pm-btn" onClick={() => save([], drivePlayerId, teamHole?.gross == null ? teeHole.par : teamHole.gross + 1)}><IconPlus /></button>
             </div>
           </div>
-        ) : players.map((player) => {
-          const shots = player.shots?.find((s) => s.hole === hole)?.shots || 0;
-          const selected = scoresForHole[player.id]?.gross ?? holeResult?.players?.find((p) => p.playerId === player.id)?.gross ?? null;
-          const points = holeResult?.players?.find((p) => p.playerId === player.id)?.points;
-          const counting = holeResult?.countingPlayerIds?.includes(player.id);
-          return (
-            <div key={player.id} className={`player-card ${counting ? 'counting' : ''}`}>
-              <div className="spread">
-                <h3>{player.name}{player.isGhost ? ' · Ghost' : ''}</h3>
-                <span>Playing {player.playingHandicap}</span>
-              </div>
-              <div className="row">
-                <ShotDots shots={shots} />
-                {points != null && <span className="badge">{points} pts</span>}
-                {counting && <span className="badge ok">Counts this hole</span>}
-                {format.family === 'yellow_ball' && holeResult?.yellowBallPlayerId === player.id && <span className="badge">Yellow ball</span>}
-              </div>
-              {!player.isGhost ? (
-                <div className="score-controls">
-                  <button className="pm-btn" onClick={() => bump(player.id, -1, selected)} aria-label={`Lower ${player.name} score`}><IconMinus /></button>
-                  <ScoreSymbol score={selected} par={teeHole.par} />
-                  <button className="pm-btn" onClick={() => bump(player.id, 1, selected)} aria-label={`Raise ${player.name} score`}><IconPlus /></button>
+        ) : (() => {
+          const pairOrder = (group.inFourballPairs || data.round.pairFormat)
+            ? [...(group.pair1 || []), ...(group.pair2 || []), ...players.map((p) => p.id).filter((id) => !(group.pair1 || []).includes(id) && !(group.pair2 || []).includes(id))]
+            : players.map((p) => p.id);
+          const orderedPlayers = pairOrder.map((id) => players.find((p) => p.id === id)).filter(Boolean);
+          const showPairHeadings = Boolean(group.inFourballPairs || data.round.pairFormat);
+          const pair1Ids = group.pair1 || [];
+          const pair2Ids = group.pair2 || [];
+          return orderedPlayers.map((player) => {
+            const shots = player.shots?.find((s) => s.hole === hole)?.shots || 0;
+            const selected = scoresForHole[player.id]?.gross ?? holeResult?.players?.find((p) => p.playerId === player.id)?.gross ?? null;
+            const points = holeResult?.players?.find((p) => p.playerId === player.id)?.points;
+            const counting = holeResult?.countingPlayerIds?.includes(player.id);
+            const pairHeading = showPairHeadings && pair1Ids[0] === player.id
+              ? 'Pair 1'
+              : showPairHeadings && pair2Ids[0] === player.id
+                ? 'Pair 2'
+                : null;
+            return (
+              <div key={player.id} className="stack">
+                {pairHeading && <p className="pair-heading">{pairHeading}</p>}
+                <div className={`player-card ${counting ? 'counting' : ''}`}>
+                  <div className="spread">
+                    <h3>{player.name}{player.isGhost ? ' · Ghost' : ''}</h3>
+                    <span>Playing {player.playingHandicap}</span>
+                  </div>
+                  <div className="row">
+                    <ShotDots shots={shots} />
+                    {points != null && <span className="badge">{points} pts</span>}
+                    {counting && <span className="badge ok">Counts this hole</span>}
+                    {format.family === 'yellow_ball' && holeResult?.yellowBallPlayerId === player.id && <span className="badge">Yellow ball</span>}
+                  </div>
+                  {!player.isGhost ? (
+                    <div className="score-controls">
+                      <button className="pm-btn" onClick={() => bump(player.id, -1, selected)} aria-label={`Lower ${player.name} score`}><IconMinus /></button>
+                      <ScoreSymbol score={selected} par={teeHole.par} />
+                      <button className="pm-btn" onClick={() => bump(player.id, 1, selected)} aria-label={`Raise ${player.name} score`}><IconPlus /></button>
+                    </div>
+                  ) : (
+                    <div className="score-controls">
+                      <span />
+                      <ScoreSymbol score={selected} par={teeHole.par} />
+                      <span />
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div className="score-controls">
-                  <span />
-                  <ScoreSymbol score={selected} par={teeHole.par} />
-                  <span />
-                </div>
-              )}
-            </div>
-          );
-        })}
+              </div>
+            );
+          });
+        })()}
 
         {format.family === 'vegas' && holeResult?.pair1 && (
           <div className="card">
@@ -932,8 +963,8 @@ function formatCue(format, hole, teeHole, group, players, holeResult) {
     const best = teeHole.par === 3 && format.par3AllCount ? 4 : format.countBest;
     return `Shambles · best ${best} count${format.minDrives ? ` · ${format.minDrives} drives each` : ''}`;
   }
-  if (format.family === 'vegas') return 'Vegas pairs · A and B versus C and D';
-  if (format.family === 'pairs_betterball') return 'Pairs betterball · A and B, C and D';
+  if (format.family === 'vegas') return 'Vegas pairs · Pair 1 versus Pair 2';
+  if (format.family === 'pairs_betterball') return 'Pairs betterball · Pair 1 and Pair 2';
   if (format.family === 'best_two') {
     const best = teeHole.par === 3 && format.par3AllCount ? 4 : (format.countBest || 2);
     return `Fourball best 2 · best ${best} count`;
@@ -1141,15 +1172,17 @@ function LeaderboardPage() {
 function GroupsPage() {
   const { code } = useParams();
   const { session, update } = useSession();
-  const { data } = useEvent(session?.code === code ? session : { code });
+  const { data, setData } = useEvent(session?.code === code ? session : { code });
+  const [pairMessage, setPairMessage] = useState('');
   if (!data) return <Shell><div className="page"><p>Loading groups</p></div></Shell>;
   return (
     <Shell>
       <div className="page stack">
         <h1 className="screen-title">Groups</h1>
         <RoundSwitcher data={data} update={update} />
+        {pairMessage && <p className="muted">{pairMessage}</p>}
         {data.groups.map((group) => (
-          <div className="card" key={group.id}>
+          <div className="card stack" key={group.id}>
             <div className="spread">
               <h3>{group.name}</h3>
               <span className={`badge ${group.locked ? 'lock' : ''}`}>
@@ -1157,13 +1190,19 @@ function GroupsPage() {
                 {group.statusLabel || `Thru ${group.thru || 0}`}
               </span>
             </div>
-            {data.round.pairFormat && <p className="muted">Pair 1: A and B · Pair 2: C and D</p>}
+            <PairPicker
+              code={code}
+              data={data}
+              group={group}
+              setData={setData}
+              setMessage={setPairMessage}
+            />
             <ul>
               {(group.slots || group.playerIds.map((id, slot) => ({ slot, playerId: id }))).map((slot) => {
                 const id = slot.playerId;
                 if (!id) return null;
                 const p = data.players.find((pl) => pl.id === id);
-                const pairLabel = data.round.pairFormat ? `${['A', 'B', 'C', 'D'][slot.slot]} · ` : '';
+                const pairLabel = slot.pair ? `Pair ${slot.pair} · ` : '';
                 return <li key={id}>{pairLabel}{p?.name}{p?.isGhost ? ' · Ghost' : ''} · Course {p?.courseHandicap} · Playing {p?.playingHandicap}</li>;
               })}
             </ul>

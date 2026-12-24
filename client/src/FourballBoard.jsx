@@ -10,6 +10,7 @@ import {
   substituteCandidates,
   waitingRosterMembers,
 } from './rosterFilter.js';
+import PairPicker from './PairPicker.jsx';
 
 function playerLabel(player) {
   if (!player) return 'Empty slot';
@@ -301,7 +302,7 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
         </div>
         <p className="muted">
           Tap an empty slot to pick a player, or tap a player then tap a slot. Playing Handicaps use this round’s course, tee and allowance.
-          {pairFormat ? ' Pair 1 is A and B. Pair 2 is C and D.' : ''}
+          {pairFormat ? ' Select Pair 1 and Pair 2 inside each fourball.' : ' You can also set Pair 1 and Pair 2 for an in-fourball pairs game.'}
         </p>
         <div className="pill-row">
           <button type="button" className="chip" disabled={busy} onClick={addFourball}>
@@ -424,9 +425,13 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
             <h3>{group.name}</h3>
             <span className="badge">{group.playerIds.length}/4</span>
           </div>
-          {pairFormat && (
-            <p className="muted">Pair 1: A and B · Pair 2: C and D</p>
-          )}
+          <PairPicker
+            code={code}
+            data={data}
+            group={group}
+            setData={setData}
+            setMessage={setMessage}
+          />
           {(group.slots || []).map((slot) => {
             const player = slot.playerId ? data.players.find((item) => item.id === slot.playerId) : null;
             const pickerOpen = picker?.groupId === group.id && picker?.slot === slot.slot && !slot.playerId;

@@ -66,6 +66,19 @@ function ensurePlayerColumns(db) {
   }
 }
 
+function ensureGroupColumns(db) {
+  const columns = columnNames(db, 'groups');
+  if (!columns.includes('pair1_ids_json')) {
+    db.exec('ALTER TABLE groups ADD COLUMN pair1_ids_json TEXT');
+  }
+  if (!columns.includes('pair2_ids_json')) {
+    db.exec('ALTER TABLE groups ADD COLUMN pair2_ids_json TEXT');
+  }
+  if (!columns.includes('in_fourball_pairs')) {
+    db.exec('ALTER TABLE groups ADD COLUMN in_fourball_pairs INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
 function ensureSocietyTables(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS societies (
@@ -203,6 +216,7 @@ function migrate(db) {
   ensureRoundColumns(db);
   ensureEventColumns(db);
   ensurePlayerColumns(db);
+  ensureGroupColumns(db);
   ensureSocietyTables(db);
 }
 
