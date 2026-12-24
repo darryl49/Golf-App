@@ -440,3 +440,27 @@ textarea { min-height: 96px; resize: vertical; }
   appearance: none;
   margin: 0;
 }
+
+.slot-btn {
+  width: 100%;
+  text-align: left;
+  background: var(--scorecard);
+  color: var(--scoreboard);
+  border: 0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.card .slot-btn { background: var(--scorecard); }
+.slot-btn.selected { background: var(--rough); color: var(--white); }
+.slot-btn.empty { background: var(--white); }
+.card .slot-btn.empty { background: var(--scorecard); }
+.slot-btn strong { font-size: 17px; font-weight: 700; }
+.slot-btn .desc { font-size: 15px; font-weight: 500; }
+.slot-row { display: flex; flex-direction: column; gap: 8px; }
+.group-active { outline: 3px solid var(--rough); }
+.amend-box, .confirm-box { padding-top: 4px; }
+.amend-box p, .confirm-box p { margin: 0; }

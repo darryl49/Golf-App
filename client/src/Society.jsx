@@ -539,7 +539,7 @@ export function SocietyStartRoundPage() {
           } catch (err) {
             setMessage(err.message);
           }
-        }}>Start the round</button>
+        }}>Set up the round</button>
       </div>
     </SocietyShell>
   );

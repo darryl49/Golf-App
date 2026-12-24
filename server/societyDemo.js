@@ -174,6 +174,7 @@ export function createDemoSociety(db) {
       blackoutAfterHole: null,
     });
     fillRoundScores(db, round.event, { seed: 20260 + index, priyaBoost: spec.playedOn.startsWith('2026') });
+    db.prepare(`UPDATE rounds SET status = 'live' WHERE event_id = ?`).run(round.event.id);
   });
 
   return db.prepare('SELECT * FROM societies WHERE id = ?').get(society.id);

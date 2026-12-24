@@ -30,7 +30,10 @@ async function request(path, options = {}) {
   const res = await fetch(path, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || 'Request failed');
+    const error = new Error(data.error || 'Request failed');
+    error.needsConfirm = Boolean(data.needsConfirm);
+    error.scoreCount = data.scoreCount || 0;
+    throw error;
   }
   return data;
 }
@@ -60,6 +63,21 @@ export const api = {
   updatePlayer: (code, playerId, body) => request(`/api/events/${code}/players/${playerId}`, { method: 'PUT', body: JSON.stringify(body) }),
   autoGroups: (code, roundId) => request(`/api/events/${code}/groups/auto`, { method: 'POST', body: JSON.stringify({ roundId }) }),
   saveGroups: (code, body) => request(`/api/events/${code}/groups`, { method: 'PUT', body: JSON.stringify(body) }),
+  fourballs: async (code, body) => {
+    const session = loadSession();
+    const headers = { 'Content-Type': 'application/json' };
+    if (session?.organiserToken) headers['x-organiser-token'] = session.organiserToken;
+    const res = await fetch(`/api/events/${code}/fourballs`, { method: 'POST', headers, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const error = new Error(data.error || 'Request failed');
+      error.needsConfirm = Boolean(data.needsConfirm);
+      error.scoreCount = data.scoreCount || 0;
+      throw error;
+    }
+    return data;
+  },
+  startRound: (code, roundId) => request(`/api/events/${code}/rounds/${roundId}/start`, { method: 'POST', body: JSON.stringify({ roundId }) }),
   reveal: (code, pin) => request(`/api/events/${code}/reveal`, { method: 'POST', body: JSON.stringify({ pin }) }),
   addRound: (code, body) => request(`/api/events/${code}/rounds`, { method: 'POST', body: JSON.stringify(body) }),
   saveCourse: (body) => request('/api/courses', { method: 'POST', body: JSON.stringify(body) }),
