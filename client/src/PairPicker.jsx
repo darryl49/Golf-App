@@ -2,6 +2,13 @@ import { useMemo, useState } from 'react';
 import { api } from './api.js';
 import { playingHandicapLabel } from './handicapFormat.js';
 
+export const SIDE_COMP_OPTIONS = [
+  { id: 'off', label: 'Off', desc: 'No side competition in this fourball.' },
+  { id: 'pairs_match_play', label: 'Pairs Match Play', desc: 'Best net score wins the hole for Pair 1 or Pair 2.' },
+  { id: 'pairs_betterball_stableford', label: 'Pairs Betterball Stableford', desc: 'Best Stableford score on each hole for each pair.' },
+  { id: 'pairs_combined_stableford', label: 'Pairs Combined Stableford', desc: 'Both players’ Stableford points added together.' },
+];
+
 function playerName(players, id) {
   const player = (players || []).find((item) => item.id === id);
   if (!player) return 'Player';
@@ -22,6 +29,11 @@ export function canShowPairPicker(group) {
   return Boolean(group?.canSelectPairs || (group?.playerIds || []).length >= 3);
 }
 
+function currentHoleRow(live, hole) {
+  if (!live?.holes || hole == null) return null;
+  return live.holes.find((row) => Number(row.hole) === Number(hole)) || null;
+}
+
 export function PairStatus({ group, format, compact = false }) {
   const live = group?.inFourball;
   if (!live) return null;
@@ -29,7 +41,7 @@ export function PairStatus({ group, format, compact = false }) {
   return (
     <div className={`pair-status ${compact ? 'compact' : ''}`}>
       <div className="spread">
-        <strong>Pair 1 vs Pair 2</strong>
+        <strong>Main format · Pair 1 vs Pair 2</strong>
         <span className="badge ok">{live.matchStatus}</span>
       </div>
       <p>
@@ -39,7 +51,48 @@ export function PairStatus({ group, format, compact = false }) {
         {live.thru ? ` · Thru ${live.thru}` : ''}
       </p>
       {!compact && format?.family !== 'vegas' && format?.family !== 'pairs_betterball' && (
-        <p className="muted">In-fourball pairs stay on this fourball. The round leaderboard is unchanged.</p>
+        <p className="muted">Pair totals stay on this fourball. The round leaderboard is unchanged.</p>
+      )}
+    </div>
+  );
+}
+
+export function SideCompStatus({ group, hole = null, compact = false }) {
+  const live = group?.sideComp;
+  if (!live) return null;
+  const holeRow = currentHoleRow(live, hole);
+  const matchPlay = live.scoring === 'pairs_match_play';
+  return (
+    <div className={`pair-status side-comp-status ${compact ? 'compact' : ''}`}>
+      <div className="spread">
+        <strong>Side comp · {live.label || 'Pairs'}</strong>
+        <span className="badge ok">{live.matchStatus}</span>
+      </div>
+      {matchPlay ? (
+        <p>
+          Pair 1 · {live.pair1Wins ?? 0} won
+          {' · '}
+          Pair 2 · {live.pair2Wins ?? 0} won
+          {' · '}
+          Halved {live.holesHalved ?? 0}
+          {live.holesPlayed ? ` · Thru ${live.holesPlayed}` : ''}
+          {live.holesRemaining != null ? ` · ${live.holesRemaining} to play` : ''}
+        </p>
+      ) : (
+        <p>
+          Pair 1 · {live.pair1?.total ?? 0} pts
+          {' · '}
+          Pair 2 · {live.pair2?.total ?? 0} pts
+          {live.thru ? ` · Thru ${live.thru}` : ''}
+        </p>
+      )}
+      {live.clinched && live.clinchedResult && (
+        <p className="muted">Match result · {live.clinchedResult}{live.playedOut ? ' · played out' : ''}</p>
+      )}
+      {holeRow?.holeResult && <p>{holeRow.holeResult}</p>}
+      {!holeRow?.holeResult && live.lastHoleResult && hole == null && <p>{live.lastHoleResult}</p>}
+      {!compact && (
+        <p className="muted">Side competition stays on this fourball. The round leaderboard is unchanged.</p>
       )}
     </div>
   );
@@ -52,9 +105,13 @@ export default function PairPicker({
   setData,
   setMessage,
   allowToggle = true,
+  hole = null,
 }) {
   const pairFormat = Boolean(data.round?.pairFormat);
+  const sideCompFormat = group.sideCompFormat || 'off';
+  const sideOn = sideCompFormat !== 'off';
   const [open, setOpen] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);
   const [picked, setPicked] = useState([]);
   const [busy, setBusy] = useState(false);
   const players = data.players || [];
@@ -97,46 +154,84 @@ export default function PairPicker({
     await run({ pair1: next.slice(0, 2) }, 'Pairs updated.');
   };
 
+  const chooseSide = async (formatId) => {
+    const option = SIDE_COMP_OPTIONS.find((item) => item.id === formatId);
+    await run(
+      { action: 'set-side-comp', sideCompFormat: formatId },
+      formatId === 'off' ? 'Side competition turned off.' : `${option?.label || 'Side competition'} is on for this fourball.`,
+    );
+    setSideOpen(false);
+  };
+
   return (
     <div className="stack pair-picker">
-      <div className="pair-groups">
-        <div className="pair-block">
-          <strong>Pair 1</strong>
-          <p>{pairNames(players, pair1)}</p>
+      {(pairFormat || sideOn || open) && (
+        <div className="pair-groups">
+          <div className="pair-block">
+            <strong>Pair 1</strong>
+            <p>{pairNames(players, pair1)}</p>
+          </div>
+          <div className="pair-block">
+            <strong>Pair 2</strong>
+            <p>{pairNames(players, pair2)}</p>
+          </div>
         </div>
-        <div className="pair-block">
-          <strong>Pair 2</strong>
-          <p>{pairNames(players, pair2)}</p>
-        </div>
-      </div>
-
-      <PairStatus group={group} format={data.round.format} />
-
-      {!pairFormat && allowToggle && (
-        <button
-          type="button"
-          className={`chip ${group.inFourballPairs ? 'active' : ''}`}
-          disabled={busy}
-          onClick={() => run(
-            { action: 'toggle-in-fourball-pairs', inFourballPairs: !group.inFourballPairs },
-            group.inFourballPairs ? 'In-fourball pairs hidden.' : 'In-fourball pairs is on for this fourball.',
-          )}
-        >
-          {group.inFourballPairs ? 'Hide in-fourball pairs' : 'Show in-fourball pairs'}
-        </button>
       )}
 
-      <button
-        type="button"
-        className="btn ghost"
-        disabled={busy}
-        onClick={() => {
-          setOpen((value) => !value);
-          setPicked([]);
-        }}
-      >
-        {open ? 'Done selecting pairs' : 'Select pairs'}
-      </button>
+      {pairFormat && !sideOn && <PairStatus group={group} format={data.round.format} />}
+      {pairFormat && sideOn && (
+        <p className="muted">Main format stays Pair 1 versus Pair 2. The side competition is scored separately.</p>
+      )}
+      {sideOn && <SideCompStatus group={group} hole={hole} />}
+
+      <div className="pair-actions">
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={busy}
+          onClick={() => {
+            setOpen((value) => !value);
+            setPicked([]);
+            setSideOpen(false);
+          }}
+        >
+          {open ? 'Done selecting pairs' : 'Select pairs'}
+        </button>
+        {allowToggle && (
+          <button
+            type="button"
+            className={`btn ghost ${sideOn ? 'side-on' : ''}`}
+            disabled={busy}
+            aria-expanded={sideOpen}
+            onClick={() => {
+              setSideOpen((value) => !value);
+              setOpen(false);
+            }}
+          >
+            {sideOpen ? 'Done' : (sideOn ? group.sideCompLabel || 'Side comp' : 'Side comp')}
+          </button>
+        )}
+      </div>
+
+      {sideOpen && allowToggle && (
+        <div className="stack side-comp-picker" role="listbox" aria-label="Side competition">
+          <p className="muted">Choose a side competition for this fourball. Scores stay as entered.</p>
+          {SIDE_COMP_OPTIONS.map((option) => (
+            <button
+              type="button"
+              key={option.id}
+              role="option"
+              aria-selected={sideCompFormat === option.id}
+              className={`slot-btn ${sideCompFormat === option.id ? 'selected' : ''}`}
+              disabled={busy}
+              onClick={() => chooseSide(option.id)}
+            >
+              <strong>{option.label}</strong>
+              <span className="desc">{option.desc}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {open && (
         <div className="stack">

@@ -888,6 +888,7 @@ function ScorecardPage() {
               group={group}
               setData={setData}
               setMessage={setPairMessage}
+              hole={hole}
             />
             {pairMessage && <p className="muted">{pairMessage}</p>}
           </div>
@@ -951,11 +952,11 @@ function ScorecardPage() {
             </div>
           </div>
         ) : (() => {
-          const pairOrder = (group.inFourballPairs || data.round.pairFormat)
+          const pairOrder = (group.sideCompFormat && group.sideCompFormat !== 'off' || data.round.pairFormat)
             ? [...(group.pair1 || []), ...(group.pair2 || []), ...players.map((p) => p.id).filter((id) => !(group.pair1 || []).includes(id) && !(group.pair2 || []).includes(id))]
             : players.map((p) => p.id);
           const orderedPlayers = pairOrder.map((id) => players.find((p) => p.id === id)).filter(Boolean);
-          const showPairHeadings = Boolean(group.inFourballPairs || data.round.pairFormat);
+          const showPairHeadings = Boolean((group.sideCompFormat && group.sideCompFormat !== 'off') || data.round.pairFormat);
           const pair1Ids = group.pair1 || [];
           const pair2Ids = group.pair2 || [];
           return orderedPlayers.map((player) => {

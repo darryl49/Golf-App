@@ -1,3 +1,5 @@
+import { matchPlayMatchStatus } from './sideComp.js';
+
 export function uniqueIds(ids) {
   const seen = new Set();
   const next = [];
@@ -86,7 +88,16 @@ export function movePlayerToPair(playerIds = [], pair1 = [], pair2 = [], playerI
     : normalizePairs(ids, nextFrom, nextTo);
 }
 
-export function matchPlayStatus(pair1Wins, pair2Wins) {
+export function matchPlayStatus(pair1Wins, pair2Wins, extras = {}) {
+  if (extras && (extras.holesPlayed != null || extras.clinched || extras.totalHoles != null)) {
+    return matchPlayMatchStatus({
+      pair1Wins,
+      pair2Wins,
+      holesPlayed: extras.holesPlayed,
+      totalHoles: extras.totalHoles ?? 18,
+      clinched: extras.clinched,
+    });
+  }
   const diff = Number(pair1Wins || 0) - Number(pair2Wins || 0);
   if (!diff) return 'All square';
   if (diff > 0) return `Pair 1 · ${diff} up`;

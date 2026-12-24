@@ -222,7 +222,7 @@ for (const formatText of FORMATS) {
         assert.equal(Boolean(hole18.pair2), true);
       }
       assert.equal(finished.body.groups[0].inFourball?.thru, 18);
-      assert.match(finished.body.groups[0].inFourball?.matchStatus || '', /up|square/i);
+      assert.match(finished.body.groups[0].inFourball?.matchStatus || '', /up|square|pts|wins|halved|by /i);
 
       const amend = await saveHole(url, created.code, event.round.id, group, 18, {
         [group.playerIds[3]]: 7,
