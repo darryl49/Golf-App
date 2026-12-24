@@ -24,7 +24,9 @@ import {
 } from './Society.jsx';
 import FourballBoard from './FourballBoard.jsx';
 import HandicapEditor from './HandicapEditor.jsx';
+import TeePicker from './TeePicker.jsx';
 import { formatHandicapIndex, playingHandicapLabel } from './handicapFormat.js';
+import { defaultTeeId, formatCourseTeeBanner, playerTeeBadge } from './teeFormat.js';
 import PairPicker from './PairPicker.jsx';
 import ScoreSymbol from './brand/ScoreSymbol.jsx';
 import {
@@ -286,17 +288,6 @@ function courseMatchesQuery(course, query) {
     .includes(needle);
 }
 
-function defaultTeeId(course) {
-  const tees = course?.tees || [];
-  if (!tees.length) return 'yellow';
-  return (
-    tees.find((tee) => tee.id === 'yellow')
-    || tees.find((tee) => tee.id === 'yellow-men')
-    || tees.find((tee) => tee.colour === 'yellow' && tee.gender !== 'Women')
-    || tees[0]
-  ).id;
-}
-
 function CoursePicker({ courses, value, onChange, label = 'Course' }) {
   const [query, setQuery] = useState('');
   const filtered = courses.filter((course) => courseMatchesQuery(course, query));
@@ -442,7 +433,7 @@ function StartRoundPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [courses, setCourses] = useState([]);
-  const [create, setCreate] = useState({ name: '', kind: 'day', pin: '', courseId: 'belfry-brabazon' });
+  const [create, setCreate] = useState({ name: '', kind: 'day', pin: '', courseId: 'belfry-brabazon', teeId: 'yellow' });
   const [formatText, setFormatText] = useState(FORMAT_CARDS.find((f) => f.id === 'shambles')?.text || '');
   const [preview, setPreview] = useState(null);
   const [allowance, setAllowance] = useState(85);
@@ -451,7 +442,19 @@ function StartRoundPage() {
   const chosen = FORMAT_CARDS.find((f) => f.id === formatId) || FORMAT_CARDS[0];
 
   useEffect(() => {
-    api.courses().then((d) => setCourses(d.courses)).catch(() => {});
+    api.courses().then((d) => {
+      setCourses(d.courses);
+      const course = d.courses.find((item) => item.id === 'belfry-brabazon') || d.courses[0];
+      if (course) {
+        setCreate((current) => ({
+          ...current,
+          courseId: current.courseId || course.id,
+          teeId: current.teeId && (course.tees || []).some((tee) => tee.id === current.teeId)
+            ? current.teeId
+            : defaultTeeId(course),
+        }));
+      }
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -499,7 +502,7 @@ function StartRoundPage() {
         kind: create.kind,
         pin: create.pin || undefined,
         courseId: create.courseId,
-        teeId: defaultTeeId(courses.find((course) => course.id === create.courseId)),
+        teeId: create.teeId || defaultTeeId(courses.find((course) => course.id === create.courseId)),
         formatText,
         handicapAllowance: preview?.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
         minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : (preview?.minDrives ?? 0),
@@ -556,7 +559,15 @@ function StartRoundPage() {
         <CoursePicker
           courses={courses}
           value={create.courseId}
-          onChange={(courseId) => setCreate({ ...create, courseId })}
+          onChange={(courseId) => {
+            const course = courses.find((item) => item.id === courseId);
+            setCreate({ ...create, courseId, teeId: defaultTeeId(course) });
+          }}
+        />
+        <TeePicker
+          tees={courses.find((course) => course.id === create.courseId)?.tees || []}
+          value={create.teeId || defaultTeeId(courses.find((course) => course.id === create.courseId))}
+          onChange={(teeId) => setCreate({ ...create, teeId })}
         />
         <label className="field">Organiser PIN
           <input value={create.pin} onChange={(e) => setCreate({ ...create, pin: e.target.value })} placeholder="Optional 4 digits" />
@@ -852,8 +863,14 @@ function ScorecardPage() {
     save(holeScorePayload(players, grossByPlayer, drivePlayerId));
   };
 
+  const playerHoleFor = (player) => {
+    const holes = player?.holes?.length ? player.holes : data?.tee?.holes;
+    return (holes || []).find((item) => Number(item.number) === Number(hole)) || teeHole;
+  };
+
   const bump = (playerId, delta, current) => {
-    setGross(playerId, nextGrossValue(current, delta, teeHole.par));
+    const player = players.find((item) => item.id === playerId);
+    setGross(playerId, nextGrossValue(current, delta, playerHoleFor(player).par));
   };
 
   const cue = formatCue(format, hole, teeHole, group, data.players, holeResult);
@@ -866,6 +883,7 @@ function ScorecardPage() {
           <Link to="/" style={{ color: '#B9C9BD', textDecoration: 'none', fontWeight: 600 }}>Home</Link>
         </div>
         <div className="format-line" style={{ marginTop: 12 }}>{cue}</div>
+        <div className="format-line">{data.courseTeeBanner || formatCourseTeeBanner(data.course, data.tee)}</div>
         <div className="hole-line">
           <button className="hole-step" onClick={() => setHole((current) => clampHole(current - 1))} aria-label="Previous hole" disabled={hole <= 1}>‹</button>
           <div style={{ textAlign: 'center' }}>
@@ -936,6 +954,7 @@ function ScorecardPage() {
                 <span>{playingHandicapLabel(player)}</span>
               </div>
               <p className="muted">Course handicap {player.courseHandicap}. Scores open when the Organiser starts the round.</p>
+              {player.teeOverride && <span className="badge">{playerTeeBadge(player)}</span>}
             </div>
           ))
         ) : format.family === 'scramble' ? (
@@ -980,6 +999,10 @@ function ScorecardPage() {
                     <h3>{player.name}{player.isGhost ? ' · Ghost' : ''}</h3>
                     <span>{playingHandicapLabel(player)}</span>
                   </div>
+                  {player.teeOverride && <span className="badge">{playerTeeBadge(player)}</span>}
+                  {player.teeOverride && (
+                    <p className="muted">Par {playerHoleFor(player).par} · Stroke index {playerHoleFor(player).strokeIndex}</p>
+                  )}
                   <div className="row">
                     <ShotDots shots={shots} />
                     {points != null && <span className="badge">{points} pts</span>}
@@ -989,13 +1012,13 @@ function ScorecardPage() {
                   {!player.isGhost ? (
                     <div className="score-controls">
                       <button className="pm-btn" onClick={() => bump(player.id, -1, selected)} aria-label={`Lower ${player.name} score`}><IconMinus /></button>
-                      <ScoreSymbol score={selected} par={teeHole.par} />
+                      <ScoreSymbol score={selected} par={playerHoleFor(player).par} />
                       <button className="pm-btn" onClick={() => bump(player.id, 1, selected)} aria-label={`Raise ${player.name} score`}><IconPlus /></button>
                     </div>
                   ) : (
                     <div className="score-controls">
                       <span />
-                      <ScoreSymbol score={selected} par={teeHole.par} />
+                      <ScoreSymbol score={selected} par={playerHoleFor(player).par} />
                       <span />
                     </div>
                   )}
@@ -1338,14 +1361,29 @@ function HandicapsPage() {
       <div className="page stack">
         <h1 className="screen-title">Handicaps</h1>
         <RoundSwitcher data={data} update={update} />
-        <p className="muted">{data.course?.name} · {data.tee?.name} · Slope {data.tee?.slopeRating} · Course rating {data.tee?.courseRating} · Par {data.tee?.par}</p>
+        <div className="course-tee-banner">
+          {data.courseTeeBanner || formatCourseTeeBanner(data.course, data.tee)}
+          <p className="muted">
+            Course Handicap = round(Handicap Index × (Slope / 113) + (Course Rating − Par)).
+            Playing Handicap = round(Course Handicap × allowance %).
+          </p>
+        </div>
+        <TeePicker
+          tees={data.course?.tees || []}
+          value={data.round.teeId}
+          label="Round tee"
+          onChange={async (teeId) => {
+            setData(await api.updateRoundTee(code, data.round.id, { teeId, groupId: session?.groupId || null }));
+            setMessage('Round tee updated. Course and Playing Handicaps recalculated. Hole scores are unchanged.');
+          }}
+        />
         <p className="muted">
           Course handicap uses the index, slope and course rating.
           {data.round.format.family === 'scramble' && data.round.format.scrambleUseTeamSplit !== false
             ? ' Scramble team handicaps use the WHS split from lowest to highest Course Handicap.'
             : ` Playing handicap uses the ${data.round.format.allowancePercent}% allowance.`}
         </p>
-        <p className="muted">Tap Edit to amend a Handicap Index or set a manual Playing Handicap for this round. Existing hole scores stay as they are.</p>
+        <p className="muted">Tap Edit to amend a Handicap Index, pick a player tee, or set a manual Playing Handicap for this round. Existing hole scores stay as they are.</p>
         {data.players.map((player) => (
           <HandicapEditor
             key={player.id}
@@ -1355,6 +1393,8 @@ function HandicapsPage() {
             api={api}
             setData={setData}
             setMessage={setMessage}
+            courseTees={data.course?.tees || []}
+            roundTee={data.tee}
           />
         ))}
         {message && <p className="success">{message}</p>}
@@ -1480,6 +1520,7 @@ function OrganiserPage() {
                   ? 'Set the format, course and fourballs now. Players can see their group, and scoring stays closed until you start.'
                   : 'The round is live. You can still drop, substitute or move players without recreating the round.'}
               </p>
+              <p>{data.courseTeeBanner || formatCourseTeeBanner(data.course, data.tee)}</p>
               {data.round.status === 'setup' && (
                 <button className="btn" onClick={async () => {
                   try {
@@ -1569,11 +1610,14 @@ function OrganiserPage() {
                   setData(await api.setup(code, { courseId, teeId: defaultTeeId(course), roundId: data.round.id }));
                 }}
               />
-              <label className="field">Tee
-                <select value={data.round.teeId} onChange={async (e) => setData(await api.setup(code, { teeId: e.target.value, roundId: data.round.id }))}>
-                  {(data.course?.tees || []).map((t) => <option key={t.id} value={t.id}>{t.name} · Par {t.par} · Slope {t.slopeRating}</option>)}
-                </select>
-              </label>
+              <TeePicker
+                tees={data.course?.tees || []}
+                value={data.round.teeId}
+                onChange={async (teeId) => {
+                  setData(await api.setup(code, { teeId, roundId: data.round.id }));
+                  setMessage('Tee updated. Handicaps recalculated from that tee’s Slope, Course Rating and Par.');
+                }}
+              />
               <label className="field">Closing-holes blackout
                 <select
                   value={data.event.blackoutAfterHole ?? 'off'}
@@ -1623,6 +1667,8 @@ function OrganiserPage() {
                   api={api}
                   setData={setData}
                   setMessage={setMessage}
+                  courseTees={data.course?.tees || []}
+                  roundTee={data.tee}
                 />
               ))}
             </div>
@@ -1671,7 +1717,11 @@ function CustomCourseForm({ onSaved }) {
         await api.saveCourse({
           name,
           location: 'Custom',
-          tees: [{ id: 'yellow', name: 'Yellow / Medal', colour: 'yellow', slopeRating: Number(slope), courseRating: Number(cr), par: Number(par), holes }],
+          tees: [
+            { id: 'white', name: 'White / Championship', colour: 'white', slopeRating: Number(slope) + 5, courseRating: Number(cr) + 1.5, par: Number(par), holes },
+            { id: 'yellow', name: 'Yellow / Medal', colour: 'yellow', slopeRating: Number(slope), courseRating: Number(cr), par: Number(par), holes },
+            { id: 'red', name: 'Red / Forward', colour: 'red', slopeRating: Math.max(55, Number(slope) - 5), courseRating: Number(cr) + 0.8, par: Number(par), holes },
+          ],
         });
         onSaved();
       }}>Save custom course</button>

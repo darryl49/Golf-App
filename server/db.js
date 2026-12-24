@@ -91,6 +91,18 @@ function ensureRoundHandicapOverrides(db) {
   `);
 }
 
+function ensureRoundPlayerTees(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS round_player_tees (
+      round_id TEXT NOT NULL,
+      player_id TEXT NOT NULL,
+      tee_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (round_id, player_id)
+    );
+  `);
+}
+
 function ensureSocietyTables(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS societies (
@@ -231,6 +243,7 @@ function migrate(db) {
   ensureGroupColumns(db);
   ensureSocietyTables(db);
   ensureRoundHandicapOverrides(db);
+  ensureRoundPlayerTees(db);
 }
 
 function seedCourses(db) {

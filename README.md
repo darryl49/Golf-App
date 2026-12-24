@@ -14,7 +14,7 @@ UK English throughout: Organiser, Fourball, Handicap, Stableford.
 - Demo trip: two rounds, five fourballs, Shambles then Vegas Pairs.
 - Society section: create a society, keep a persistent member roster, and view a full-year Season Leaderboard. Demo society `SOC-2026` (Admin PIN `1357`) is pre-seeded with Paphos rounds across 2025 and 2026.
 - Built-in society: **The Wednesday Fiddle** (`TWF-2026`, Admin PIN `1357`) is upserted on startup with 46 members and the 2026 Order of Merit (Best 15 to count). If that society already exists, startup leaves handicaps, roster edits, removals and played rounds untouched.
-- Pre-round setup: the Organiser can set the format, course, tees, allowance, drives and blackout while the round is still in Setup, allocate players into fourballs from the society roster, trip list or a guest, and start scoring at the first tee.
+- Pre-round setup: the Organiser can set the format, course, tee, allowance, drives and blackout while the round is still in Setup, allocate players into fourballs from the society roster, trip list or a guest, and start scoring at the first tee. Tee can also be changed later from Organiser or the Handicap tab.
 - Fourball amendments: drop, substitute, move or swap players, fill a gap with a Ghost, and keep society roster members even when they leave the round. If scores already exist, the Organiser confirms before a scored player is dropped.
 - Pre-loaded courses include Secret Valley, Elea Estate, Aphrodite Hills and Minthis in Paphos, Cyprus. Built-in courses sync on startup, so a Render deploy adds them without wiping trips or scores.
 
@@ -55,6 +55,8 @@ The persistent disk keeps scores and events across deploys. Without the disk, Re
 
 - Course Handicap = `round(Handicap Index × (Slope / 113) + (Course Rating − Par))` using the selected tee’s Course Rating, Slope and Par
 - Playing Handicap = `round(Course Handicap × allowance %)`. The Organiser can set that allowance on every format.
+- Every round has a tee (White, Yellow, Red, and Black or Blue where the course has them). Changing the tee recalculates Course Handicap, Playing Handicap, shots and Stableford from that tee’s Slope, Course Rating and Par, and keeps existing hole scores.
+- A player can play a different tee from the rest of the group. Their Course Handicap, Playing Handicap, hole pars and Stroke Indexes then follow that tee.
 - Handicap Index can be amended on the Handicap tab, Organiser player list, and Society roster. A manual Playing Handicap override can be set per player per round, then reset to the calculated value. Hole scores stay unchanged and Stableford, pairs and leaderboards recalculate immediately.
 - Texas Scramble keeps the WHS team split unless the Organiser overrides it with a flat allowance.
 - Shambles and Scramble can set a minimum drives-per-player quota, including Off.

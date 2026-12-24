@@ -11,6 +11,15 @@ function playerById(players, id) {
   return players.find((p) => p.id === id);
 }
 
+function holeForPlayer(player, hole) {
+  if (!hole) return hole;
+  const holes = player?.holes;
+  if (Array.isArray(holes) && holes.length) {
+    return holes.find((item) => Number(item.number) === Number(hole.number)) || hole;
+  }
+  return hole;
+}
+
 function holeScoreMap(scores, roundId) {
   const map = new Map();
   for (const row of scores) {
@@ -102,7 +111,8 @@ function applyGhostScores({
       const key = `${ghost.id}:${hole.number}`;
       if (byKey.get(key)?.gross != null) continue;
 
-      const shots = shotsOnHole(ghost.playingHandicap, hole.strokeIndex);
+      const ghostHole = holeForPlayer(ghost, hole);
+      const shots = shotsOnHole(ghost.playingHandicap, ghostHole.strokeIndex);
       let gross = null;
 
       if (ghost.ghostRule === 'blind_draw') {
@@ -115,7 +125,8 @@ function applyGhostScores({
         for (const p of realPlayers) {
           const row = byKey.get(`${p.id}:${hole.number}`);
           if (row?.gross != null) {
-            const pShots = shotsOnHole(p.playingHandicap, hole.strokeIndex);
+            const playerHole = holeForPlayer(p, hole);
+            const pShots = shotsOnHole(p.playingHandicap, playerHole.strokeIndex);
             vals.push(netScore(row.gross, pShots));
           }
         }
@@ -124,7 +135,7 @@ function applyGhostScores({
           gross = Math.round(avgNet) + shots;
         }
       } else {
-        gross = ghostNetParGross(hole.par, shots);
+        gross = ghostNetParGross(ghostHole.par, shots);
       }
 
       if (gross != null) {
@@ -160,15 +171,16 @@ function playerHoleResult(player, hole, scoreRow, playerId = player?.id) {
       driveUsed: Boolean(scoreRow?.driveUsed),
     };
   }
-  const shots = shotsOnHole(player.playingHandicap, hole.strokeIndex);
+  const playerHole = holeForPlayer(player, hole);
+  const shots = shotsOnHole(player.playingHandicap, playerHole.strokeIndex);
   const gross = scoreRow?.gross ?? null;
   const net = gross == null ? null : netScore(gross, shots);
-  const points = net == null ? null : stablefordPoints(net, hole.par);
+  const points = net == null ? null : stablefordPoints(net, playerHole.par);
   return {
     playerId: player.id,
     hole: hole.number,
-    par: hole.par,
-    strokeIndex: hole.strokeIndex,
+    par: playerHole.par,
+    strokeIndex: playerHole.strokeIndex,
     shots,
     gross,
     net,
@@ -262,8 +274,8 @@ function scoreVegasGroup({ group, players, holes, scoreMap, format, maxHole }) {
     let flipped2 = false;
 
     if (format.vegasFlip) {
-      const pair1Birdie = p1.some((r) => madeBirdieOrBetter(format.vegasUseNet ? r.net : r.gross, hole.par));
-      const pair2Birdie = p2.some((r) => madeBirdieOrBetter(format.vegasUseNet ? r.net : r.gross, hole.par));
+      const pair1Birdie = p1.some((r) => madeBirdieOrBetter(format.vegasUseNet ? r.net : r.gross, r.par ?? hole.par));
+      const pair2Birdie = p2.some((r) => madeBirdieOrBetter(format.vegasUseNet ? r.net : r.gross, r.par ?? hole.par));
       if (pair1Birdie) {
         n2 = flipVegasNumber(n2);
         flipped2 = n2 !== raw2;
@@ -555,8 +567,8 @@ export function scoreInFourballPairs({
         let n1 = vegasNumber(s1[0], s1[1]);
         let n2 = vegasNumber(s2[0], s2[1]);
         if (format.vegasFlip) {
-          const pair1Birdie = p1.some((row) => madeBirdieOrBetter(format.vegasUseNet ? row.net : row.gross, hole.par));
-          const pair2Birdie = p2.some((row) => madeBirdieOrBetter(format.vegasUseNet ? row.net : row.gross, hole.par));
+          const pair1Birdie = p1.some((row) => madeBirdieOrBetter(format.vegasUseNet ? row.net : row.gross, row.par ?? hole.par));
+          const pair2Birdie = p2.some((row) => madeBirdieOrBetter(format.vegasUseNet ? row.net : row.gross, row.par ?? hole.par));
           if (pair1Birdie) n2 = flipVegasNumber(n2);
           if (pair2Birdie) n1 = flipVegasNumber(n1);
         }

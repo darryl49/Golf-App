@@ -1,4 +1,12 @@
-import { courseMatchesQuery, defaultTeeId, findTee, normalizeTee } from './data/courses.js';
+import {
+  courseMatchesQuery,
+  defaultTeeId,
+  findTee,
+  formatCourseTeeBanner,
+  formatTeeSummary,
+  normalizeTee,
+  teeShortName,
+} from './data/courses.js';
 import { parseJson } from './db.js';
 import {
   computePlayerHandicaps,
@@ -8,7 +16,7 @@ import {
 import { attachTeamHandicaps, publicLeaderboard, scoreInFourballPairs, scoreRound } from './scoring/engine.js';
 import { applyFormatOverrides, defaultFormat } from './scoring/parser.js';
 import { groupScoreMap, hydrateGroupPairs, isPairFormat, resolveRoundStatus, rosterForEvent } from './groupService.js';
-import { loadRoundPlayingOverrides } from './handicapService.js';
+import { loadRoundPlayerTees, loadRoundPlayingOverrides } from './handicapService.js';
 import { canSelectPairs } from './pairs.js';
 
 function courseFromRow(row) {
@@ -133,25 +141,46 @@ export function persistRoundFormat(db, roundId, eventId, format) {
   );
 }
 
+function publicTee(tee) {
+  if (!tee) return null;
+  return {
+    id: tee.id,
+    name: tee.name,
+    shortName: teeShortName(tee),
+    colour: tee.colour || null,
+    gender: tee.gender || null,
+    slopeRating: tee.slopeRating,
+    courseRating: tee.courseRating,
+    par: tee.par,
+    summary: formatTeeSummary(tee),
+    holes: tee.holes || [],
+  };
+}
+
 export function hydrateRound(db, event, round) {
   const format = resolveRoundFormat(round);
   const course = getCourse(db, round.course_id);
   const tee = findTee(course, round.tee_id || defaultTeeId(course));
   const allowance = format.allowancePercent ?? recommendedAllowance(format);
   const overrides = loadRoundPlayingOverrides(db, round.id);
+  const playerTees = loadRoundPlayerTees(db, round.id);
   const players = loadPlayers(db, event.id).map((player) => {
-    const hcps = tee
+    const overrideTeeId = playerTees.get(player.id) || null;
+    const playerTee = findTee(course, overrideTeeId || round.tee_id || defaultTeeId(course)) || tee;
+    const teeOverride = Boolean(overrideTeeId && playerTee?.id && tee?.id && playerTee.id !== tee.id);
+    const hcps = playerTee
       ? computePlayerHandicaps({
           handicapIndex: player.handicapIndex,
-          slopeRating: tee.slopeRating,
-          courseRating: tee.courseRating,
-          par: tee.par,
+          slopeRating: playerTee.slopeRating,
+          courseRating: playerTee.courseRating,
+          par: playerTee.par,
           allowancePercent: allowance,
         })
       : { courseHandicap: 0, playingHandicap: 0, allowancePercent: allowance };
     const calculatedPlayingHandicap = hcps.playingHandicap;
     const manualPlayingHandicap = overrides.has(player.id) ? overrides.get(player.id) : null;
     const playingHandicap = manualPlayingHandicap != null ? manualPlayingHandicap : calculatedPlayingHandicap;
+    const holes = playerTee?.holes || [];
     return {
       ...player,
       ...hcps,
@@ -159,14 +188,32 @@ export function hydrateRound(db, event, round) {
       manualPlayingHandicap,
       playingHandicap,
       playingHandicapManual: manualPlayingHandicap != null,
-      shots: tee ? shotMap(playingHandicap, tee.holes || []) : [],
+      teeId: playerTee?.id || tee?.id || null,
+      teeName: playerTee ? teeShortName(playerTee) : null,
+      teeSummary: playerTee ? formatTeeSummary(playerTee) : null,
+      teeOverride,
+      slopeRating: playerTee?.slopeRating ?? null,
+      courseRating: playerTee?.courseRating ?? null,
+      teePar: playerTee?.par ?? null,
+      holes,
+      shots: playerTee ? shotMap(playingHandicap, holes) : [],
     };
   });
   let groups = loadGroups(db, round.id).map((group) => hydrateGroupPairs(group, format));
   groups = attachTeamHandicaps(groups, players, format);
   const scores = loadScores(db, round.id);
   const teamHoles = loadTeamHoles(db, round.id);
-  return { format, course, tee, players, groups, scores, teamHoles, allowance };
+  return {
+    format,
+    course,
+    tee: publicTee(tee),
+    courseTeeBanner: formatCourseTeeBanner(course, tee),
+    players,
+    groups,
+    scores,
+    teamHoles,
+    allowance,
+  };
 }
 
 export function scoreEventRound(db, event, round, { revealOverride } = {}) {
@@ -251,7 +298,7 @@ export function buildEventPayload(db, event, options = {}) {
     error.status = 404;
     throw error;
   }
-  const { format, course, tee, players, groups, scores, teamHoles, scored } = scoreEventRound(db, event, currentRound);
+  const { format, course, tee, courseTeeBanner, players, groups, scores, teamHoles, scored } = scoreEventRound(db, event, currentRound);
   const fullScored = (viewerGroupId || organiser)
     ? scoreEventRound(db, event, currentRound, { revealOverride: true }).scored
     : scored;
@@ -306,7 +353,7 @@ export function buildEventPayload(db, event, options = {}) {
       name: r.name,
       roundNumber: r.round_number,
       courseId: r.course_id,
-      teeId: r.tee_id,
+      teeId: findTee(getCourse(db, r.course_id), r.tee_id || defaultTeeId(getCourse(db, r.course_id)))?.id || r.tee_id,
       playedOn: r.played_on || null,
       formatText: r.format_text,
       format: resolveRoundFormat(r),
@@ -319,7 +366,7 @@ export function buildEventPayload(db, event, options = {}) {
       name: currentRound.name,
       roundNumber: currentRound.round_number,
       courseId: currentRound.course_id,
-      teeId: currentRound.tee_id,
+      teeId: tee?.id || currentRound.tee_id,
       playedOn: currentRound.played_on || null,
       formatText: currentRound.format_text,
       format,
@@ -330,6 +377,7 @@ export function buildEventPayload(db, event, options = {}) {
     },
     course,
     tee,
+    courseTeeBanner,
     players: allocation.eventPlayers.map((player) => ({
       ...player,
       scoreCount: scoreCounts[player.id] || 0,
