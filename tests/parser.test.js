@@ -59,3 +59,48 @@ test('parses singles and fourball Stableford defaults', () => {
   assert.equal(better.competition, 'team');
   assert.equal(better.countBest, 1);
 });
+
+test('parses Pairs betterball Stableford and Fourball best 2 Stableford', () => {
+  for (const text of [
+    'pairs betterball stableford',
+    '4bbb',
+    'betterball pairs',
+    'Pairs betterball Stableford, 4BBB, A&B vs C&D, 85% handicap',
+  ]) {
+    const format = parseFormat(text);
+    assert.equal(format.family, 'pairs_betterball');
+    assert.equal(format.name, 'Pairs betterball Stableford');
+    assert.equal(format.competition, 'pairs');
+    assert.equal(format.countBest, 1);
+    assert.equal(format.allowancePercent, 85);
+    assert.equal(format.minDrives, 0);
+    assert.equal(format.requiresDrive, false);
+    assert.match(format.summary, /better Stableford score counts/i);
+  }
+
+  for (const text of [
+    'best 2 of 4 stableford',
+    'fourball best two stableford',
+    'team of 4 best 2',
+    'Fourball best 2 Stableford, 85% handicap, best two scores count',
+  ]) {
+    const format = parseFormat(text);
+    assert.equal(format.family, 'best_two');
+    assert.equal(format.name, 'Fourball best 2 Stableford');
+    assert.equal(format.competition, 'team');
+    assert.equal(format.countBest, 2);
+    assert.equal(format.allowancePercent, 85);
+    assert.equal(format.minDrives, 0);
+    assert.equal(format.requiresDrive, false);
+    assert.match(format.summary, /best two Stableford scores count/i);
+    assert.doesNotMatch(format.summary, /drive/i);
+  }
+
+  const custom = parseFormat('pairs betterball stableford, 75% handicap');
+  assert.equal(custom.allowancePercent, 75);
+
+  const par3 = parseFormat('fourball best two stableford, all 4 on par 3s');
+  assert.equal(par3.family, 'best_two');
+  assert.equal(par3.par3AllCount, true);
+  assert.match(par3.summary, /par 3/);
+});

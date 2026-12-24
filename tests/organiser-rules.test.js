@@ -88,6 +88,8 @@ test('custom handicap overrides recalculate Playing Handicap and shots', () => {
     { text: 'Singles Stableford, 95% handicap', allowance: 80, playing: 16 },
     { text: '4-ball shambles, 85% handicap, 3 drives each', allowance: 75, playing: 15 },
     { text: 'Vegas pairs, A&B vs C&D', allowance: 90, playing: 18 },
+    { text: 'Pairs betterball Stableford, 4BBB, A&B vs C&D, 85% handicap', allowance: 75, playing: 15 },
+    { text: 'Fourball best 2 Stableford, 85% handicap, best two scores count', allowance: 80, playing: 16 },
     { text: 'Texas scramble 4-ball, 25/20/15/10 team handicap, 3 drives each', allowance: 80, playing: 16 },
   ];
 
