@@ -9,6 +9,9 @@ import { openDatabase } from '../server/db.js';
 import { createDemoTrip } from '../server/demo.js';
 import { shouldSkipEventRefresh, sessionForRoute } from '../client/src/eventRefresh.js';
 import {
+  clampHole,
+  displayedGross,
+  nextGrossValue,
   resolveScorecardGroup,
   resolveTeeHole,
   scorecardLoadState,
@@ -91,6 +94,17 @@ test('Scorecard load state never treats a finished payload as perpetual loading'
   assert.equal(group.id, 'grp1');
   assert.equal(teeHole.par, 4);
   assert.equal(scorecardLoadState({ data, session, group, teeHole }), 'ready');
+  assert.equal(clampHole(19), 18);
+  assert.equal(clampHole(0), 1);
+  assert.equal(nextGrossValue(null, 1, 5), 5);
+  assert.equal(nextGrossValue(5, 1, 5), 6);
+  assert.equal(displayedGross('p1', { draft: { p1: 6 }, serverScore: { gross: 4 } }), 6);
+
+  const switched = resolveScorecardGroup(
+    { groups: [{ id: 'grp-round-2', playerIds: ['p1'] }] },
+    { groupId: 'grp-round-1', playerId: 'p1' },
+  );
+  assert.equal(switched.id, 'grp-round-2');
 });
 
 test('event payload still loads when a fourball references a missing player', async () => {

@@ -397,72 +397,84 @@ export function createApp(db) {
     }
     const groupId = req.body?.groupId;
     const hole = Number(req.body?.hole);
-    if (!groupId || !hole || hole < 1 || hole > 18) {
+    if (!groupId || !Number.isInteger(hole) || hole < 1 || hole > 18) {
       res.status(400).json({ error: 'Group and hole are required.' });
       return;
     }
 
     const now = new Date().toISOString();
-    const format = JSON.parse(round.format_json);
-
-    if (format.family === 'scramble') {
-      db.prepare(`
-        INSERT INTO team_holes (round_id, group_id, hole, gross, drive_player_id, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(round_id, group_id, hole) DO UPDATE SET
-          gross = excluded.gross,
-          drive_player_id = excluded.drive_player_id,
-          updated_at = excluded.updated_at
-      `).run(roundId, groupId, hole, req.body?.teamGross ?? null, req.body?.drivePlayerId || null, now);
-
-      if (req.body?.drivePlayerId) {
-        const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
-        const playerIds = JSON.parse(group.player_ids_json);
-        for (const pid of playerIds) {
-          db.prepare(`
-            INSERT INTO scores (round_id, group_id, player_id, hole, gross, drive_used, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(round_id, player_id, hole) DO UPDATE SET
-              drive_used = excluded.drive_used,
-              group_id = excluded.group_id,
-              updated_at = excluded.updated_at
-          `).run(roundId, groupId, pid, hole, req.body?.teamGross ?? null, pid === req.body.drivePlayerId ? 1 : 0, now);
-        }
-      }
-    } else {
-      const entries = Array.isArray(req.body?.scores) ? req.body.scores : [];
-      const drivePlayerId = req.body?.drivePlayerId || null;
-      const upsert = db.prepare(`
-        INSERT INTO scores (round_id, group_id, player_id, hole, gross, drive_used, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(round_id, player_id, hole) DO UPDATE SET
-          gross = excluded.gross,
-          drive_used = excluded.drive_used,
-          group_id = excluded.group_id,
-          updated_at = excluded.updated_at
-      `);
-      const tx = db.transaction(() => {
-        for (const entry of entries) {
-          upsert.run(
-            roundId,
-            groupId,
-            entry.playerId,
-            hole,
-            entry.gross == null ? null : Number(entry.gross),
-            drivePlayerId ? (entry.playerId === drivePlayerId ? 1 : 0) : (entry.driveUsed ? 1 : 0),
-            now,
-          );
-        }
-      });
-      tx();
+    let format;
+    try {
+      format = JSON.parse(round.format_json);
+    } catch {
+      res.status(400).json({ error: 'This round format could not be read.' });
+      return;
     }
 
-    const payload = buildEventPayload(db, getEventByCode(db, event.code), {
-      roundId,
-      viewerGroupId: groupId,
-      organiser: isOrganiser(event, req),
-    });
-    res.json(payload);
+    try {
+      if (format.family === 'scramble') {
+        db.prepare(`
+          INSERT INTO team_holes (round_id, group_id, hole, gross, drive_player_id, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(round_id, group_id, hole) DO UPDATE SET
+            gross = COALESCE(excluded.gross, team_holes.gross),
+            drive_player_id = COALESCE(excluded.drive_player_id, team_holes.drive_player_id),
+            updated_at = excluded.updated_at
+        `).run(roundId, groupId, hole, req.body?.teamGross ?? null, req.body?.drivePlayerId || null, now);
+
+        if (req.body?.drivePlayerId) {
+          const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(groupId);
+          const playerIds = JSON.parse(group.player_ids_json);
+          for (const pid of playerIds) {
+            db.prepare(`
+              INSERT INTO scores (round_id, group_id, player_id, hole, gross, drive_used, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(round_id, player_id, hole) DO UPDATE SET
+                drive_used = excluded.drive_used,
+                group_id = excluded.group_id,
+                updated_at = excluded.updated_at
+            `).run(roundId, groupId, pid, hole, req.body?.teamGross ?? null, pid === req.body.drivePlayerId ? 1 : 0, now);
+          }
+        }
+      } else {
+        const entries = Array.isArray(req.body?.scores) ? req.body.scores : [];
+        const drivePlayerId = req.body?.drivePlayerId || null;
+        const upsert = db.prepare(`
+          INSERT INTO scores (round_id, group_id, player_id, hole, gross, drive_used, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(round_id, player_id, hole) DO UPDATE SET
+            gross = COALESCE(excluded.gross, scores.gross),
+            drive_used = excluded.drive_used,
+            group_id = excluded.group_id,
+            updated_at = excluded.updated_at
+        `);
+        const tx = db.transaction(() => {
+          for (const entry of entries) {
+            if (!entry?.playerId) continue;
+            const gross = entry.gross == null || entry.gross === '' ? null : Number(entry.gross);
+            upsert.run(
+              roundId,
+              groupId,
+              entry.playerId,
+              hole,
+              Number.isFinite(gross) ? gross : null,
+              drivePlayerId ? (entry.playerId === drivePlayerId ? 1 : 0) : (entry.driveUsed ? 1 : 0),
+              now,
+            );
+          }
+        });
+        tx();
+      }
+
+      const payload = buildEventPayload(db, getEventByCode(db, event.code), {
+        roundId,
+        viewerGroupId: groupId,
+        organiser: isOrganiser(event, req),
+      });
+      res.json(payload);
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'The score could not be saved.' });
+    }
   });
 
   app.post('/api/events/:code/format/parse', (req, res) => {

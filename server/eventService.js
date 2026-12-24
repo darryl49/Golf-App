@@ -196,6 +196,47 @@ function stripLockedScores(scores, teamHoles, { viewerGroupId, organiser, reveal
   };
 }
 
+function scorecardHolesForGroup(group, scored, format) {
+  if (!group || !scored) return [];
+  if (format?.competition === 'singles') {
+    const byHole = new Map();
+    for (const playerId of group.playerIds || []) {
+      const playerGroup = (scored.groups || []).find((row) => row.groupId === `${group.id}:${playerId}`);
+      for (const row of playerGroup?.holes || []) {
+        const holeNo = row.hole || row.number;
+        if (!byHole.has(holeNo)) {
+          byHole.set(holeNo, {
+            hole: holeNo,
+            par: row.par,
+            players: [],
+            countingPlayerIds: [],
+            complete: false,
+          });
+        }
+        byHole.get(holeNo).players.push(row);
+      }
+    }
+    return [...byHole.values()]
+      .map((row) => ({
+        ...row,
+        complete: (group.playerIds || []).every((playerId) => row.players.find((item) => item.playerId === playerId)?.gross != null),
+      }))
+      .sort((a, b) => a.hole - b.hole);
+  }
+  return (scored.groups || []).find((row) => row.groupId === group.id)?.holes || [];
+}
+
+function mergeGhostScores(visibleScores, resolvedScores, { viewerGroupId, organiser, revealed, blackoutAfterHole }) {
+  const keys = new Set((visibleScores || []).map((row) => `${row.playerId}:${row.hole}`));
+  const extras = (resolvedScores || []).filter((row) => {
+    if (!row?.ghostGenerated) return false;
+    if (keys.has(`${row.playerId}:${row.hole}`)) return false;
+    if (revealed || !blackoutAfterHole || organiser) return true;
+    return row.hole <= blackoutAfterHole || row.groupId === viewerGroupId;
+  });
+  return [...(visibleScores || []), ...extras];
+}
+
 export function buildEventPayload(db, event, options = {}) {
   const {
     roundId,
@@ -211,11 +252,20 @@ export function buildEventPayload(db, event, options = {}) {
     throw error;
   }
   const { format, course, tee, players, groups, scores, teamHoles, scored } = scoreEventRound(db, event, currentRound);
+  const fullScored = (viewerGroupId || organiser)
+    ? scoreEventRound(db, event, currentRound, { revealOverride: true }).scored
+    : scored;
   const allocation = rosterForEvent(db, event, players, groups);
   const scoreCounts = groupScoreMap(db, currentRound.id);
   const pairFormat = isPairFormat(format);
   const slotLabels = ['A', 'B', 'C', 'D'];
   const visible = stripLockedScores(scores, teamHoles, {
+    viewerGroupId,
+    organiser,
+    revealed: Boolean(event.revealed),
+    blackoutAfterHole: event.blackout_after_hole,
+  });
+  const visibleScores = mergeGhostScores(visible.scores, fullScored.resolvedScores || scored.resolvedScores, {
     viewerGroupId,
     organiser,
     revealed: Boolean(event.revealed),
@@ -307,8 +357,13 @@ export function buildEventPayload(db, event, options = {}) {
         ...g,
         thru: scored.groups.find((sg) => sg.groupId === g.id)?.thru
           ?? Math.max(0, ...g.playerIds.map((pid) => scored.entries.find((e) => e.id === pid)?.thru || 0)),
-        locked: scored.groups.find((sg) => sg.groupId === g.id)?.locked || false,
-        statusLabel: scored.groups.find((sg) => sg.groupId === g.id)?.statusLabel,
+        locked: scored.groups.find((sg) => sg.groupId === g.id)?.locked
+          || g.playerIds.some((pid) => scored.entries.find((entry) => entry.id === pid)?.locked)
+          || false,
+        statusLabel: scored.groups.find((sg) => sg.groupId === g.id)?.statusLabel
+          || (g.playerIds.some((pid) => scored.entries.find((entry) => entry.id === pid)?.locked)
+            ? 'Finished · 16–18 locked'
+            : null),
         driveTracker: scored.groups.find((sg) => sg.groupId === g.id)?.driveTracker || [],
         canSelectPairs: canSelectPairs(g.playerIds),
         slots: [0, 1, 2, 3].map((slot) => {
@@ -331,9 +386,12 @@ export function buildEventPayload(db, event, options = {}) {
         pair2: showPairs || canSelectPairs(g.playerIds) ? pair2 : null,
         inFourballPairs: Boolean(g.inFourballPairs),
         inFourball: g.inFourballPairs ? inFourball : null,
+        holes: (organiser || g.id === viewerGroupId)
+          ? scorecardHolesForGroup(g, fullScored, format)
+          : scorecardHolesForGroup(g, scored, format),
       };
     }),
-    scores: visible.scores,
+    scores: visibleScores,
     teamHoles: visible.teamHoles,
     leaderboard,
     tripStandings,

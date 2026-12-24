@@ -2,7 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, clearSession, loadSession, saveSession } from './api.js';
 import { isTypingTarget, sessionForRoute, shouldSkipEventRefresh } from './eventRefresh.js';
-import { resolveScorecardGroup, resolveTeeHole, scorecardLoadState, scorecardPlayers, asArray } from './scorecardState.js';
+import {
+  asArray,
+  clampHole,
+  displayedGross,
+  holeScorePayload,
+  nextGrossValue,
+  resolveScorecardGroup,
+  resolveTeeHole,
+  scorecardLoadState,
+  scorecardPlayers,
+} from './scorecardState.js';
 import { FlagMark, Wordmark } from './brand/Logo.jsx';
 import {
   CreateSocietyPage,
@@ -62,18 +72,22 @@ function useEvent(session, roundId) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const dataRef = useRef(null);
+  const requestSeq = useRef(0);
   dataRef.current = data;
 
   const refresh = async () => {
     if (!session?.code) return;
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     if (shouldSkipEventRefresh({ typing: isTypingTarget(active), hasData: Boolean(dataRef.current) })) return;
+    const seq = ++requestSeq.current;
     try {
       const payload = await api.event(session.code, { roundId: roundId || session.roundId, groupId: session.groupId });
+      if (seq !== requestSeq.current) return;
       setData(payload);
       setError('');
     } catch (err) {
-      setError(err.message);
+      if (seq !== requestSeq.current) return;
+      if (!dataRef.current) setError(err.message);
     }
   };
 
@@ -81,9 +95,13 @@ function useEvent(session, roundId) {
     setData(null);
     setError('');
     dataRef.current = null;
+    requestSeq.current += 1;
     refresh();
     const timer = setInterval(refresh, 3500);
-    return () => clearInterval(timer);
+    return () => {
+      requestSeq.current += 1;
+      clearInterval(timer);
+    };
   }, [session?.code, session?.groupId, session?.roundId, roundId]);
 
   return { data, error, refresh, setData };
@@ -712,6 +730,12 @@ function ScorecardPage() {
   const { data, error, setData } = useEvent(eventSession);
   const [hole, setHole] = useState(1);
   const [pairMessage, setPairMessage] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [drafts, setDrafts] = useState({});
+  const draftsRef = useRef({});
+  const saveQueue = useRef(Promise.resolve());
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const group = resolveScorecardGroup(data, eventSession);
   const teeHole = resolveTeeHole(data, hole);
   const format = data?.round?.format;
@@ -720,12 +744,12 @@ function ScorecardPage() {
   const scoresForHole = useMemo(() => {
     const map = {};
     asArray(data?.scores).forEach((s) => {
-      if (s.hole === hole) map[s.playerId] = s;
+      if (Number(s.hole) === Number(hole)) map[s.playerId] = s;
     });
     return map;
   }, [data, hole]);
 
-  const teamHole = asArray(data?.teamHoles).find((t) => t.groupId === group?.id && t.hole === hole);
+  const teamHole = asArray(data?.teamHoles).find((t) => t.groupId === group?.id && Number(t.hole) === Number(hole));
   const drivePlayerId = format?.family === 'scramble'
     ? teamHole?.drivePlayerId
     : asArray(group?.playerIds).find((id) => scoresForHole[id]?.driveUsed);
@@ -755,36 +779,81 @@ function ScorecardPage() {
   }
 
   const players = scorecardPlayers(group, data.players);
-  const groupScore = asArray(data.leaderboard?.groups).find((g) => g.groupId === group.id)
-    || asArray(data.leaderboard?.groups).find((g) => String(g.groupId).startsWith(group.id));
-  const holeResult = data.round.status === 'setup' ? null : asArray(groupScore?.holes).find((h) => h.hole === hole);
+  const groupScore = asArray(group?.holes).length
+    ? group
+    : (asArray(data.leaderboard?.groups).find((g) => g.groupId === group.id)
+      || asArray(data.leaderboard?.groups).find((g) => String(g.groupId).startsWith(group.id)));
+  const holeResult = data.round.status === 'setup'
+    ? null
+    : asArray(groupScore?.holes).find((h) => Number(h.hole) === Number(hole));
+  const holeDraft = drafts[hole] || {};
 
-  const save = async (nextScores, nextDrive = drivePlayerId, teamGross = teamHole?.gross) => {
-    if (data.round.status === 'setup') return;
-    const payload = await api.saveScores(code, {
-      roundId: data.round.id,
-      groupId: group.id,
-      hole,
-      drivePlayerId: nextDrive,
-      teamGross,
-      scores: nextScores,
+  const currentGrossMap = () => {
+    const map = {};
+    const latest = dataRef.current;
+    const latestScores = {};
+    asArray(latest?.scores).forEach((row) => {
+      if (Number(row.hole) === Number(hole)) latestScores[row.playerId] = row;
     });
-    setData(payload);
+    const latestGroup = resolveScorecardGroup(latest, eventSession) || group;
+    const latestHole = asArray(latestGroup?.holes).find((row) => Number(row.hole) === Number(hole));
+    players.forEach((player) => {
+      map[player.id] = displayedGross(player.id, {
+        draft: draftsRef.current[hole],
+        serverScore: latestScores[player.id],
+        holeResult: latestHole || holeResult,
+      });
+    });
+    return map;
+  };
+
+  const save = (nextScores, nextDrive = drivePlayerId, teamGross = teamHole?.gross) => {
+    if (data.round.status === 'setup') return Promise.resolve();
+    const run = async () => {
+      try {
+        const payload = await api.saveScores(code, {
+          roundId: data.round.id,
+          groupId: group.id,
+          hole,
+          drivePlayerId: nextDrive,
+          teamGross,
+          scores: nextScores,
+        });
+        setData(payload);
+        setSaveError('');
+        setDrafts((current) => {
+          const holeDraft = { ...(current[hole] || {}) };
+          asArray(payload.scores).forEach((row) => {
+            if (Number(row.hole) === Number(hole) && holeDraft[row.playerId] === row.gross) {
+              delete holeDraft[row.playerId];
+            }
+          });
+          const next = { ...current };
+          if (Object.keys(holeDraft).length) next[hole] = holeDraft;
+          else delete next[hole];
+          draftsRef.current = next;
+          return next;
+        });
+      } catch (err) {
+        setSaveError(err.message || 'The score could not be saved.');
+      }
+    };
+    saveQueue.current = saveQueue.current.then(run, run);
+    return saveQueue.current;
   };
 
   const setGross = (playerId, gross) => {
     const nextValue = Math.max(1, Math.min(15, gross));
-    const next = players.map((p) => ({
-      playerId: p.id,
-      gross: p.id === playerId ? nextValue : (scoresForHole[p.id]?.gross ?? null),
-      driveUsed: drivePlayerId === p.id,
-    }));
-    save(next);
+    const nextDraft = { ...(draftsRef.current[hole] || {}), [playerId]: nextValue };
+    const nextDrafts = { ...draftsRef.current, [hole]: nextDraft };
+    draftsRef.current = nextDrafts;
+    setDrafts(nextDrafts);
+    const grossByPlayer = { ...currentGrossMap(), [playerId]: nextValue };
+    save(holeScorePayload(players, grossByPlayer, drivePlayerId));
   };
 
   const bump = (playerId, delta, current) => {
-    const base = current == null ? teeHole.par : current;
-    setGross(playerId, current == null && delta > 0 ? teeHole.par : base + delta);
+    setGross(playerId, nextGrossValue(current, delta, teeHole.par));
   };
 
   const cue = formatCue(format, hole, teeHole, group, data.players, holeResult);
@@ -798,12 +867,12 @@ function ScorecardPage() {
         </div>
         <div className="format-line" style={{ marginTop: 12 }}>{cue}</div>
         <div className="hole-line">
-          <button className="hole-step" onClick={() => setHole(Math.max(1, hole - 1))} aria-label="Previous hole">‹</button>
+          <button className="hole-step" onClick={() => setHole((current) => clampHole(current - 1))} aria-label="Previous hole" disabled={hole <= 1}>‹</button>
           <div style={{ textAlign: 'center' }}>
             <h1>Hole {hole}</h1>
             <div className="format-line">Par {teeHole.par} · Stroke index {teeHole.strokeIndex}</div>
           </div>
-          <button className="hole-step" onClick={() => setHole(Math.min(18, hole + 1))} aria-label="Next hole">›</button>
+          <button className="hole-step" onClick={() => setHole((current) => clampHole(current + 1))} aria-label="Next hole" disabled={hole >= 18}>›</button>
         </div>
       </header>
       <div className="page stack">
@@ -826,6 +895,7 @@ function ScorecardPage() {
         {data.event.blackoutAfterHole && hole > data.event.blackoutAfterHole && !data.event.revealed && (
           <div className="banner">Holes after {data.event.blackoutAfterHole} stay on your card. The live board stays locked until the Organiser reveals.</div>
         )}
+        {saveError && <p className="error">{saveError}</p>}
 
         {format.requiresDrive && data.round.status !== 'setup' && (
           <div className="card stack">
@@ -838,12 +908,7 @@ function ScorecardPage() {
                   onClick={() => {
                     if (format.family === 'scramble') save([], p.id, teamHole?.gross ?? null);
                     else {
-                      const next = players.map((pl) => ({
-                        playerId: pl.id,
-                        gross: scoresForHole[pl.id]?.gross ?? null,
-                        driveUsed: pl.id === p.id,
-                      }));
-                      save(next, p.id);
+                      save(holeScorePayload(players, currentGrossMap(), p.id), p.id);
                     }
                   }}
                 >
@@ -880,9 +945,9 @@ function ScorecardPage() {
               <span>Team handicap {group.teamPlayingHandicap}</span>
             </div>
             <div className="score-controls">
-              <button className="pm-btn" onClick={() => save([], drivePlayerId, Math.max(1, (teamHole?.gross || teeHole.par) - 1))}><IconMinus /></button>
+              <button className="pm-btn" onClick={() => save([], drivePlayerId, Math.max(1, (teamHole?.gross || teeHole.par) - 1))} aria-label="Lower team score"><IconMinus /></button>
               <ScoreSymbol score={teamHole?.gross} par={teeHole.par} />
-              <button className="pm-btn" onClick={() => save([], drivePlayerId, teamHole?.gross == null ? teeHole.par : teamHole.gross + 1)}><IconPlus /></button>
+              <button className="pm-btn" onClick={() => save([], drivePlayerId, teamHole?.gross == null ? teeHole.par : Math.min(15, teamHole.gross + 1))} aria-label="Raise team score"><IconPlus /></button>
             </div>
           </div>
         ) : (() => {
@@ -895,7 +960,11 @@ function ScorecardPage() {
           const pair2Ids = group.pair2 || [];
           return orderedPlayers.map((player) => {
             const shots = player.shots?.find((s) => s.hole === hole)?.shots || 0;
-            const selected = scoresForHole[player.id]?.gross ?? holeResult?.players?.find((p) => p.playerId === player.id)?.gross ?? null;
+            const selected = displayedGross(player.id, {
+              draft: holeDraft,
+              serverScore: scoresForHole[player.id],
+              holeResult,
+            });
             const points = holeResult?.players?.find((p) => p.playerId === player.id)?.points;
             const counting = holeResult?.countingPlayerIds?.includes(player.id);
             const pairHeading = showPairHeadings && pair1Ids[0] === player.id
@@ -940,7 +1009,9 @@ function ScorecardPage() {
           <div className="card">
             <strong>Vegas this hole</strong>
             <p>Pair 1: {holeResult.pair1.raw}{holeResult.pair1.flipped ? ` becomes ${holeResult.pair1.number}` : ` = ${holeResult.pair1.number}`}</p>
-            <p>Pair 2: {holeResult.pair2.raw}{holeResult.pair2.flipped ? ` becomes ${holeResult.pair2.number} after the flip` : ` = ${holeResult.pair2.number}`}</p>
+            {holeResult.pair2 && (
+              <p>Pair 2: {holeResult.pair2.raw}{holeResult.pair2.flipped ? ` becomes ${holeResult.pair2.number} after the flip` : ` = ${holeResult.pair2.number}`}</p>
+            )}
           </div>
         )}
 
