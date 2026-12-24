@@ -546,3 +546,15 @@ textarea { min-height: 96px; resize: vertical; }
   font-size: 16px;
   font-weight: 700;
 }
+
+.handicap-card {
+  background: var(--white);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.handicap-card strong { font-size: 18px; font-weight: 700; }
+.handicap-edit { padding-top: 4px; }
+.handicap-edit h3 { margin: 8px 0 0; font-size: 18px; }

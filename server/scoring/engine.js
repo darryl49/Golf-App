@@ -835,6 +835,7 @@ export function scoreRound({
           locked,
           lowestWins: format.lowestWins,
           playingHandicap: player?.playingHandicap,
+          playingHandicapManual: Boolean(player?.playingHandicapManual),
         });
         groupResults.push({
           groupId: `${group.id}:${pid}`,
@@ -946,6 +947,7 @@ export function publicLeaderboard(scored) {
       locked: e.locked,
       position: e.position,
       playingHandicap: e.playingHandicap,
+      playingHandicapManual: Boolean(e.playingHandicapManual),
       driveTracker: e.driveTracker,
       detail: e.detail,
     })),

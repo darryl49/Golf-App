@@ -1,4 +1,5 @@
 import { parseJson } from './db.js';
+import { parseHandicapIndex } from './handicapService.js';
 import { id } from './ids.js';
 import {
   canSelectPairs,
@@ -172,7 +173,7 @@ export function addEventPlayer(db, event, body = {}) {
     playerId,
     event.id,
     String(body.name || 'Player').trim() || 'Player',
-    Number(body.handicapIndex ?? 18),
+    parseHandicapIndex(body.handicapIndex ?? 18),
     body.isGhost ? 1 : 0,
     body.ghostRule || (body.isGhost ? 'net_par' : null),
     body.ghostSourcePlayerId || null,

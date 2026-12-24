@@ -55,6 +55,7 @@ The persistent disk keeps scores and events across deploys. Without the disk, Re
 
 - Course Handicap = `round(Handicap Index × (Slope / 113) + (Course Rating − Par))` using the selected tee’s Course Rating, Slope and Par
 - Playing Handicap = `round(Course Handicap × allowance %)`. The Organiser can set that allowance on every format.
+- Handicap Index can be amended on the Handicap tab, Organiser player list, and Society roster. A manual Playing Handicap override can be set per player per round, then reset to the calculated value. Hole scores stay unchanged and Stableford, pairs and leaderboards recalculate immediately.
 - Texas Scramble keeps the WHS team split unless the Organiser overrides it with a flat allowance.
 - Shambles and Scramble can set a minimum drives-per-player quota, including Off.
 - Hole pars and Stroke Indexes come from the selected tee, including ladies’ cards where they differ

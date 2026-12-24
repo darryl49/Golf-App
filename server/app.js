@@ -38,6 +38,11 @@ import { id, organiserPin, token } from './ids.js';
 import { defaultFormat, formatFromRequest, QUICK_FORMATS, roundOrganiserFields } from './scoring/parser.js';
 import { publicLeaderboard } from './scoring/engine.js';
 import { applyFourballAction, applyPairAction, resolveRoundStatus } from './groupService.js';
+import {
+  parseHandicapIndex,
+  setRoundPlayingHandicapOverride,
+  updatePlayerHandicapIndex,
+} from './handicapService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -204,20 +209,28 @@ export function createApp(db) {
     const society = requireSociety(db, req, res);
     if (!society) return;
     if (!requireSocietyAdmin(society, req, res)) return;
-    addSocietyMember(db, society, req.body || {});
-    res.json(societyPayload(db, society, { admin: true, year: req.body?.year }));
+    try {
+      addSocietyMember(db, society, req.body || {});
+      res.json(societyPayload(db, society, { admin: true, year: req.body?.year }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not add that player.' });
+    }
   });
 
   app.put('/api/societies/:code/members/:memberId', (req, res) => {
     const society = requireSociety(db, req, res);
     if (!society) return;
     if (!requireSocietyAdmin(society, req, res)) return;
-    const updated = updateSocietyMember(db, society, req.params.memberId, req.body || {});
-    if (!updated) {
-      res.status(404).json({ error: 'Member not found.' });
-      return;
+    try {
+      const updated = updateSocietyMember(db, society, req.params.memberId, req.body || {});
+      if (!updated) {
+        res.status(404).json({ error: 'Member not found.' });
+        return;
+      }
+      res.json(societyPayload(db, society, { admin: true, year: req.body?.year }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not update that player.' });
     }
-    res.json(societyPayload(db, society, { admin: true, year: req.body?.year }));
   });
 
   app.delete('/api/societies/:code/members/:memberId', (req, res) => {
@@ -354,6 +367,9 @@ export function createApp(db) {
         handicapIndex: p.handicapIndex,
         courseHandicap: p.courseHandicap,
         playingHandicap: p.playingHandicap,
+        calculatedPlayingHandicap: p.calculatedPlayingHandicap,
+        manualPlayingHandicap: p.manualPlayingHandicap,
+        playingHandicapManual: Boolean(p.playingHandicapManual),
         allowancePercent: p.allowancePercent,
         isGhost: p.isGhost,
         shots: p.shots,
@@ -508,20 +524,24 @@ export function createApp(db) {
     const event = requireEvent(db, req, res);
     if (!event) return;
     if (!requireOrganiser(event, req, res)) return;
-    const playerId = id('pl_');
-    db.prepare(`
-      INSERT INTO players (id, event_id, name, handicap_index, is_ghost, ghost_rule, ghost_source_player_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      playerId,
-      event.id,
-      String(req.body?.name || 'Player').trim(),
-      Number(req.body?.handicapIndex ?? 18),
-      req.body?.isGhost ? 1 : 0,
-      req.body?.ghostRule || null,
-      req.body?.ghostSourcePlayerId || null,
-    );
-    res.json(buildEventPayload(db, event, { organiser: true }));
+    try {
+      const playerId = id('pl_');
+      db.prepare(`
+        INSERT INTO players (id, event_id, name, handicap_index, is_ghost, ghost_rule, ghost_source_player_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        playerId,
+        event.id,
+        String(req.body?.name || 'Player').trim(),
+        parseHandicapIndex(req.body?.handicapIndex ?? 18),
+        req.body?.isGhost ? 1 : 0,
+        req.body?.ghostRule || null,
+        req.body?.ghostSourcePlayerId || null,
+      );
+      res.json(buildEventPayload(db, event, { organiser: true }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not add that player.' });
+    }
   });
 
   app.put('/api/events/:code/players/:playerId', (req, res) => {
@@ -533,18 +553,66 @@ export function createApp(db) {
       res.status(404).json({ error: 'Player not found.' });
       return;
     }
-    db.prepare(`
-      UPDATE players SET name = ?, handicap_index = ?, is_ghost = ?, ghost_rule = ?, ghost_source_player_id = ?
-      WHERE id = ?
-    `).run(
-      req.body?.name ?? current.name,
-      req.body?.handicapIndex ?? current.handicap_index,
-      req.body?.isGhost == null ? current.is_ghost : (req.body.isGhost ? 1 : 0),
-      req.body?.ghostRule ?? current.ghost_rule,
-      req.body?.ghostSourcePlayerId ?? current.ghost_source_player_id,
-      current.id,
-    );
-    res.json(buildEventPayload(db, event, { organiser: true }));
+    try {
+      db.prepare(`
+        UPDATE players SET name = ?, handicap_index = ?, is_ghost = ?, ghost_rule = ?, ghost_source_player_id = ?
+        WHERE id = ?
+      `).run(
+        req.body?.name ?? current.name,
+        req.body?.handicapIndex != null ? parseHandicapIndex(req.body.handicapIndex) : current.handicap_index,
+        req.body?.isGhost == null ? current.is_ghost : (req.body.isGhost ? 1 : 0),
+        req.body?.ghostRule ?? current.ghost_rule,
+        req.body?.ghostSourcePlayerId ?? current.ghost_source_player_id,
+        current.id,
+      );
+      if (req.body?.handicapIndex != null) {
+        updatePlayerHandicapIndex(db, event, current.id, req.body.handicapIndex);
+      }
+      res.json(buildEventPayload(db, event, { organiser: true }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not update that player.' });
+    }
+  });
+
+  app.put('/api/events/:code/players/:playerId/handicap', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    try {
+      updatePlayerHandicapIndex(db, event, req.params.playerId, req.body?.handicapIndex);
+      const roundId = req.body?.roundId || event.current_round_id;
+      res.json(buildEventPayload(db, getEventByCode(db, event.code), {
+        roundId,
+        viewerGroupId: req.body?.groupId || req.query?.groupId || null,
+        organiser: isOrganiser(event, req),
+      }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not update that Handicap Index.' });
+    }
+  });
+
+  app.put('/api/events/:code/rounds/:roundId/players/:playerId/playing-handicap', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    try {
+      const clear = req.body?.manualPlayingHandicap == null
+        || req.body?.manualPlayingHandicap === ''
+        || req.body?.reset === true
+        || req.body?.useCalculated === true;
+      setRoundPlayingHandicapOverride(
+        db,
+        event,
+        req.params.roundId,
+        req.params.playerId,
+        clear ? null : req.body.manualPlayingHandicap,
+      );
+      res.json(buildEventPayload(db, getEventByCode(db, event.code), {
+        roundId: req.params.roundId,
+        viewerGroupId: req.body?.groupId || req.query?.groupId || null,
+        organiser: isOrganiser(event, req),
+      }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not update that Playing Handicap.' });
+    }
   });
 
   app.put('/api/events/:code/groups', (req, res) => {

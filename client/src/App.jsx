@@ -11,6 +11,8 @@ import {
   SocietyStartRoundPage,
 } from './Society.jsx';
 import FourballBoard from './FourballBoard.jsx';
+import HandicapEditor from './HandicapEditor.jsx';
+import { formatHandicapIndex, playingHandicapLabel } from './handicapFormat.js';
 import PairPicker from './PairPicker.jsx';
 import ScoreSymbol from './brand/ScoreSymbol.jsx';
 import {
@@ -601,7 +603,7 @@ function JoinPage() {
             <span className="desc">
               {g.playerIds.map((id) => {
                 const player = data.players.find((item) => item.id === id);
-                return player ? `${player.name}${player.isGhost ? ' (Ghost)' : ''} · Playing ${player.playingHandicap}` : null;
+                return player ? `${player.name}${player.isGhost ? ' (Ghost)' : ''} · ${playingHandicapLabel(player)}` : null;
               }).filter(Boolean).join(' · ') || 'Waiting for players'}
             </span>
           </span>
@@ -614,7 +616,7 @@ function JoinPage() {
           key={p.id}
           selected={playerId === p.id}
           title={p.name}
-          desc={`Handicap index ${p.handicapIndex} · Playing ${p.playingHandicap}`}
+          desc={`Handicap index ${formatHandicapIndex(p.handicapIndex)} · ${playingHandicapLabel(p)}`}
           onClick={() => {
             setPlayerId(p.id);
             const assigned = data.groups.find((group) => group.playerIds.includes(p.id));
@@ -830,7 +832,7 @@ function ScorecardPage() {
             <div key={player.id} className="player-card">
               <div className="spread">
                 <h3>{player.name}{player.isGhost ? ' · Ghost' : ''}</h3>
-                <span>Playing {player.playingHandicap}</span>
+                <span>{playingHandicapLabel(player)}</span>
               </div>
               <p className="muted">Course handicap {player.courseHandicap}. Scores open when the Organiser starts the round.</p>
             </div>
@@ -871,7 +873,7 @@ function ScorecardPage() {
                 <div className={`player-card ${counting ? 'counting' : ''}`}>
                   <div className="spread">
                     <h3>{player.name}{player.isGhost ? ' · Ghost' : ''}</h3>
-                    <span>Playing {player.playingHandicap}</span>
+                    <span>{playingHandicapLabel(player)}</span>
                   </div>
                   <div className="row">
                     <ShotDots shots={shots} />
@@ -1203,7 +1205,7 @@ function GroupsPage() {
                 if (!id) return null;
                 const p = data.players.find((pl) => pl.id === id);
                 const pairLabel = slot.pair ? `Pair ${slot.pair} · ` : '';
-                return <li key={id}>{pairLabel}{p?.name}{p?.isGhost ? ' · Ghost' : ''} · Course {p?.courseHandicap} · Playing {p?.playingHandicap}</li>;
+                return <li key={id}>{pairLabel}{p?.name}{p?.isGhost ? ' · Ghost' : ''} · Course {p?.courseHandicap} · {playingHandicapLabel(p)}</li>;
               })}
             </ul>
             {!!group.driveTracker?.length && data.round.format.requiresDrive && data.round.format.minDrives ? (
@@ -1221,8 +1223,8 @@ function GroupsPage() {
 function HandicapsPage() {
   const { code } = useParams();
   const { session, update } = useSession();
-  const { data } = useEvent(session?.code === code ? session : { code });
-  const [open, setOpen] = useState(null);
+  const { data, setData } = useEvent(session?.code === code ? session : { code });
+  const [message, setMessage] = useState('');
   if (!data) return <Shell><div className="page"><p>Loading handicaps</p></div></Shell>;
   return (
     <Shell>
@@ -1236,33 +1238,19 @@ function HandicapsPage() {
             ? ' Scramble team handicaps use the WHS split from lowest to highest Course Handicap.'
             : ` Playing handicap uses the ${data.round.format.allowancePercent}% allowance.`}
         </p>
-        <div className="card" style={{ overflowX: 'auto' }}>
-          <table className="table">
-            <thead>
-              <tr><th>Player</th><th>Index</th><th>Course</th><th>Playing</th></tr>
-            </thead>
-            <tbody>
-              {data.players.map((p) => (
-                <tr key={p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
-                  <td>{p.name}</td>
-                  <td>{p.handicapIndex}</td>
-                  <td>{p.courseHandicap}</td>
-                  <td style={{ color: '#1F4A38', fontWeight: 800 }}>{p.playingHandicap}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {open && (
-          <div className="card">
-            <h3>Shots received</h3>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              {data.players.find((p) => p.id === open)?.shots.map((s) => (
-                <span key={s.hole} className="badge">Hole {s.hole} · {s.shots}</span>
-              ))}
-            </div>
-          </div>
-        )}
+        <p className="muted">Tap Edit to amend a Handicap Index or set a manual Playing Handicap for this round. Existing hole scores stay as they are.</p>
+        {data.players.map((player) => (
+          <HandicapEditor
+            key={player.id}
+            player={player}
+            roundId={data.round.id}
+            code={code}
+            api={api}
+            setData={setData}
+            setMessage={setMessage}
+          />
+        ))}
+        {message && <p className="success">{message}</p>}
         {data.round.format.family === 'scramble' && (
           <div className="card">
             <h3>Scramble team handicaps</h3>
@@ -1519,10 +1507,16 @@ function OrganiserPage() {
                 setPlayerForm({ ...playerForm, name: '' });
               }}>Add player</button>
               <button className="btn ghost" onClick={async () => setData(await api.autoGroups(code, data.round.id))}>Fill the fourballs</button>
-              {data.players.map((p) => (
-                <div className="spread" key={p.id}>
-                  <span>{p.name} · Index {p.handicapIndex}{p.isGhost ? ` · Ghost` : ''}</span>
-                </div>
+              {data.players.map((player) => (
+                <HandicapEditor
+                  key={player.id}
+                  player={player}
+                  roundId={data.round.id}
+                  code={code}
+                  api={api}
+                  setData={setData}
+                  setMessage={setMessage}
+                />
               ))}
             </div>
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { api } from './api.js';
+import { playingHandicapLabel } from './handicapFormat.js';
 
 function playerName(players, id) {
   const player = (players || []).find((item) => item.id === id);
@@ -155,7 +156,7 @@ export default function PairPicker({
                   onClick={() => tapPlayer(player.id)}
                 >
                   <strong>{player.name}{player.isGhost ? ' · Ghost' : ''}</strong>
-                  <span className="desc">{inPair1 ? 'Pair 1' : 'Pair 2'} · Playing {player.playingHandicap}</span>
+                  <span className="desc">{inPair1 ? 'Pair 1' : 'Pair 2'} · {playingHandicapLabel(player)}</span>
                 </button>
                 <div className="pill-row">
                   <button
