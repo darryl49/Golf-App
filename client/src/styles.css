@@ -464,3 +464,4 @@ textarea { min-height: 96px; resize: vertical; }
 .group-active { outline: 3px solid var(--rough); }
 .amend-box, .confirm-box { padding-top: 4px; }
 .amend-box p, .confirm-box p { margin: 0; }
+.roster-toggle { min-height: 56px; }

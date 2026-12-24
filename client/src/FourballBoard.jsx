@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react';
 import { api } from './api.js';
+import {
+  filterByName,
+  substituteCandidates,
+  waitingRosterMembers,
+} from './rosterFilter.js';
 
 function playerLabel(player) {
   if (!player) return 'Empty slot';
@@ -12,6 +17,63 @@ function firstName(name) {
   return String(name || 'Player').split(' ')[0];
 }
 
+function SubstitutePicker({
+  selectedPlayer,
+  unassignedPlayers,
+  unassignedMembers,
+  busy,
+  onPick,
+}) {
+  const [query, setQuery] = useState('');
+  const roundCandidates = substituteCandidates({
+    unassignedPlayers,
+    unassignedMembers: [],
+    excludePlayerId: selectedPlayer.id,
+    query,
+  });
+  const rosterCandidates = query.trim()
+    ? substituteCandidates({
+      unassignedPlayers: [],
+      unassignedMembers,
+      excludePlayerId: selectedPlayer.id,
+      query,
+    })
+    : [];
+  const candidates = [...roundCandidates, ...rosterCandidates];
+
+  return (
+    <div className="stack">
+      <label className="field">Search substitute by name
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search substitute by name"
+          aria-label="Search substitute by name"
+        />
+      </label>
+      {!query.trim() && !!unassignedMembers.filter((member) => !member.playerId).length && (
+        <p className="muted">Type a name to search the Society roster.</p>
+      )}
+      {query.trim() && !candidates.length && <p className="muted">No substitute matches that name.</p>}
+      {candidates.map((candidate) => (
+        <button
+          type="button"
+          key={candidate.key}
+          className="slot-btn"
+          disabled={busy}
+          onClick={() => onPick(candidate)}
+        >
+          <strong>{candidate.name}{candidate.isGhost ? ' · Ghost' : ''}</strong>
+          <span className="desc">
+            Handicap index {candidate.handicapIndex}
+            {candidate.kind === 'member' ? ' · Society roster' : ''}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function FourballBoard({ code, data, setData, setMessage }) {
   const pairFormat = Boolean(data.round?.pairFormat);
   const [selected, setSelected] = useState(null);
@@ -19,9 +81,21 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
   const [guest, setGuest] = useState({ name: '', handicapIndex: 18 });
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [rosterQuery, setRosterQuery] = useState('');
 
-  const unassignedPlayers = data.unassignedPlayers || [];
-  const rosterWaiting = (data.unassignedMembers || []).filter((member) => !member.playerId);
+  const unassignedPlayers = useMemo(
+    () => filterByName(data.unassignedPlayers || [], ''),
+    [data.unassignedPlayers],
+  );
+  const rosterWaiting = useMemo(
+    () => waitingRosterMembers(data.unassignedMembers),
+    [data.unassignedMembers],
+  );
+  const rosterMatches = useMemo(
+    () => filterByName(rosterWaiting, rosterQuery),
+    [rosterWaiting, rosterQuery],
+  );
   const tripPlayers = unassignedPlayers.filter((player) => !player.societyMemberId);
 
   const selectedPlayer = useMemo(() => {
@@ -79,6 +153,17 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
     if (payload) setSelected(null);
   };
 
+  const pickSubstitute = (group, candidate) => {
+    run({
+      action: selectedPlayer.isGhost ? 'replace-ghost' : 'substitute',
+      groupId: group.id,
+      playerId: selectedPlayer.id,
+      ghostPlayerId: selectedPlayer.id,
+      replacementPlayerId: candidate.kind === 'player' ? candidate.id : undefined,
+      replacementMemberId: candidate.kind === 'member' ? candidate.id : undefined,
+    }, 'Player substituted. Handicaps recalculated.');
+  };
+
   return (
     <div className="stack">
       <div className="card stack">
@@ -117,7 +202,7 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
 
       <div className="card stack">
         <h3>Unassigned players</h3>
-        {!unassignedPlayers.length && !rosterWaiting.length && <p className="muted">Everyone playing is in a fourball.</p>}
+        {!unassignedPlayers.length && <p className="muted">Everyone in this round is in a fourball.</p>}
         {unassignedPlayers.map((player) => (
           <button
             type="button"
@@ -129,18 +214,45 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
             <span className="desc">Index {player.handicapIndex} · Course {player.courseHandicap} · Playing {player.playingHandicap}</span>
           </button>
         ))}
-        {rosterWaiting.map((member) => (
-          <button
-            type="button"
-            key={member.memberId}
-            className={`slot-btn ${selected?.memberId === member.memberId ? 'selected' : ''}`}
-            onClick={() => setSelected({ ...member, source: 'roster' })}
-          >
-            <strong>{member.name}</strong>
-            <span className="desc">Society roster · Index {member.handicapIndex}</span>
-          </button>
-        ))}
         {!!tripPlayers.length && <p className="muted">Guests and trip players stay on this round until you place them.</p>}
+
+        {!!rosterWaiting.length && (
+          <div className="stack">
+            <button
+              type="button"
+              className={`slot-btn roster-toggle ${rosterOpen ? 'selected' : ''}`}
+              onClick={() => setRosterOpen((open) => !open)}
+              aria-expanded={rosterOpen}
+            >
+              <strong>Society roster · {rosterWaiting.length} available</strong>
+              <span className="desc">{rosterOpen ? 'Hide members who are not playing this week' : 'Show members who can step in'}</span>
+            </button>
+            {rosterOpen && (
+              <div className="stack">
+                <label className="field">Search roster by name
+                  <input
+                    value={rosterQuery}
+                    onChange={(e) => setRosterQuery(e.target.value)}
+                    placeholder="Search roster by name"
+                    aria-label="Search roster by name"
+                  />
+                </label>
+                {!rosterMatches.length && <p className="muted">No roster member matches that name.</p>}
+                {rosterMatches.map((member) => (
+                  <button
+                    type="button"
+                    key={member.memberId}
+                    className={`slot-btn ${selected?.memberId === member.memberId ? 'selected' : ''}`}
+                    onClick={() => setSelected({ ...member, source: 'roster' })}
+                  >
+                    <strong>{member.name}</strong>
+                    <span className="desc">Handicap index {member.handicapIndex}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="card stack">
@@ -284,33 +396,13 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
                         </button>
                       ))}
                     </div>
-                    <label className="field">Substitute with unassigned player
-                      <select
-                        defaultValue=""
-                        onChange={(e) => {
-                          const value = e.target.value;
-                          if (!value) return;
-                          const [kind, id] = value.split(':');
-                          run({
-                            action: selectedPlayer.isGhost ? 'replace-ghost' : 'substitute',
-                            groupId: group.id,
-                            playerId: selectedPlayer.id,
-                            ghostPlayerId: selectedPlayer.id,
-                            replacementPlayerId: kind === 'player' ? id : undefined,
-                            replacementMemberId: kind === 'member' ? id : undefined,
-                          }, 'Player substituted. Handicaps recalculated.');
-                          e.target.value = '';
-                        }}
-                      >
-                        <option value="">Pick a substitute</option>
-                        {unassignedPlayers.filter((item) => item.id !== selectedPlayer.id).map((item) => (
-                          <option key={item.id} value={`player:${item.id}`}>{item.name}</option>
-                        ))}
-                        {rosterWaiting.map((member) => (
-                          <option key={member.memberId} value={`member:${member.memberId}`}>{member.name} · roster</option>
-                        ))}
-                      </select>
-                    </label>
+                    <SubstitutePicker
+                      selectedPlayer={selectedPlayer}
+                      unassignedPlayers={unassignedPlayers}
+                      unassignedMembers={data.unassignedMembers || []}
+                      busy={busy}
+                      onPick={(candidate) => pickSubstitute(group, candidate)}
+                    />
                   </div>
                 )}
               </div>
