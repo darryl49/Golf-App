@@ -5,6 +5,7 @@ import {
   shotsOnHole,
   stablefordPoints,
 } from './handicap.js';
+import { defaultPairs, matchPlayStatus, normalizePairs, pairLabel } from '../pairs.js';
 
 function playerById(players, id) {
   return players.find((p) => p.id === id);
@@ -209,10 +210,17 @@ function groupHasLockedHoles(group, scores, teamHoles, blackoutAfterHole) {
   return laterPlayer || laterTeam;
 }
 
+export function groupPairIds(group) {
+  const ids = group?.playerIds || [];
+  if ((group?.pair1Ids || []).length || (group?.pair2Ids || []).length) {
+    return normalizePairs(ids, group.pair1Ids, group.pair2Ids);
+  }
+  return defaultPairs(ids);
+}
+
 function scoreVegasGroup({ group, players, holes, scoreMap, format, maxHole }) {
   const ids = group.playerIds;
-  const pair1Ids = ids.slice(0, 2);
-  const pair2Ids = ids.slice(2, 4);
+  const { pair1: pair1Ids, pair2: pair2Ids } = groupPairIds(group);
   const holeRows = [];
   let pair1Total = 0;
   let pair2Total = 0;
@@ -289,14 +297,15 @@ function scoreVegasGroup({ group, players, holes, scoreMap, format, maxHole }) {
   };
 }
 
-function pairDefinitions(groupPlayerIds) {
-  const ids = groupPlayerIds || [];
+function pairDefinitions(group) {
+  const ids = Array.isArray(group) ? group : (group?.playerIds || []);
+  const pairs = Array.isArray(group) ? defaultPairs(ids) : groupPairIds(group);
   if (ids.length <= 2) {
     return [{ key: 'pair1', playerIds: ids.filter(Boolean) }];
   }
   return [
-    { key: 'pair1', playerIds: ids.slice(0, 2).filter(Boolean) },
-    { key: 'pair2', playerIds: ids.slice(2, 4).filter(Boolean) },
+    { key: 'pair1', playerIds: (pairs.pair1 || []).filter(Boolean) },
+    { key: 'pair2', playerIds: (pairs.pair2 || []).filter(Boolean) },
   ].filter((pair) => pair.playerIds.length);
 }
 
@@ -307,7 +316,7 @@ function pairDisplayName(players, pairIds) {
 }
 
 function scorePairsBetterballGroup({ group, players, holes, scoreMap, maxHole }) {
-  const pairDefs = pairDefinitions(group.playerIds);
+  const pairDefs = pairDefinitions(group);
   const holeRows = [];
   const pairState = pairDefs.map((pair) => ({
     ...pair,
@@ -483,6 +492,117 @@ function rankedComplete(results, format) {
   return results.every((r) => r.gross != null);
 }
 
+function holeBetterball(results, pairIds) {
+  const members = (pairIds || []).map((id) => results.find((row) => row.playerId === id)).filter(Boolean);
+  const complete = members.length > 0 && members.every((row) => row.gross != null);
+  const counting = complete ? betterballCountingIds(members) : [];
+  const holeScore = complete && counting.length
+    ? members.find((row) => row.playerId === counting[0])?.points ?? null
+    : null;
+  return { members, complete, counting, holeScore };
+}
+
+export function scoreInFourballPairs({
+  group,
+  players,
+  holes,
+  scores,
+  format,
+  maxHole = 18,
+}) {
+  const scoreMap = scores instanceof Map ? scores : holeScoreMap(scores || []);
+  const { pair1: pair1Ids, pair2: pair2Ids } = groupPairIds(group);
+  const vegas = format?.family === 'vegas';
+  const holeRows = [];
+  let pair1Total = 0;
+  let pair2Total = 0;
+  let pair1Wins = 0;
+  let pair2Wins = 0;
+  let thru = 0;
+
+  for (const hole of holes || []) {
+    if (hole.number > maxHole) break;
+    const results = (group.playerIds || []).map((id) => (
+      playerHoleResult(playerById(players, id), hole, scoreMap.get(`${id}:${hole.number}`))
+    ));
+
+    let pair1Score = null;
+    let pair2Score = null;
+    let complete = false;
+
+    if (vegas) {
+      const p1 = pair1Ids.map((id) => results.find((row) => row.playerId === id));
+      const p2 = pair2Ids.map((id) => results.find((row) => row.playerId === id));
+      complete = pair1Ids.length === 2
+        && pair2Ids.length === 2
+        && [...p1, ...p2].every((row) => row && (format.vegasUseNet ? row.net != null : row.gross != null));
+      if (complete) {
+        const s1 = p1.map((row) => (format.vegasUseNet ? row.net : row.gross));
+        const s2 = p2.map((row) => (format.vegasUseNet ? row.net : row.gross));
+        let n1 = vegasNumber(s1[0], s1[1]);
+        let n2 = vegasNumber(s2[0], s2[1]);
+        if (format.vegasFlip) {
+          const pair1Birdie = p1.some((row) => madeBirdieOrBetter(format.vegasUseNet ? row.net : row.gross, hole.par));
+          const pair2Birdie = p2.some((row) => madeBirdieOrBetter(format.vegasUseNet ? row.net : row.gross, hole.par));
+          if (pair1Birdie) n2 = flipVegasNumber(n2);
+          if (pair2Birdie) n1 = flipVegasNumber(n1);
+        }
+        pair1Score = n1;
+        pair2Score = n2;
+      }
+    } else {
+      const p1 = holeBetterball(results, pair1Ids);
+      const p2 = holeBetterball(results, pair2Ids);
+      complete = p1.complete && p2.complete;
+      pair1Score = p1.holeScore;
+      pair2Score = p2.holeScore;
+    }
+
+    if (complete && pair1Score != null && pair2Score != null) {
+      pair1Total += pair1Score;
+      pair2Total += pair2Score;
+      thru = hole.number;
+      if (vegas) {
+        if (pair1Score < pair2Score) pair1Wins += 1;
+        else if (pair2Score < pair1Score) pair2Wins += 1;
+      } else if (pair1Score > pair2Score) pair1Wins += 1;
+      else if (pair2Score > pair1Score) pair2Wins += 1;
+    }
+
+    holeRows.push({
+      hole: hole.number,
+      complete,
+      pair1Score,
+      pair2Score,
+      status: complete ? matchPlayStatus(
+        pair1Wins,
+        pair2Wins,
+      ) : null,
+    });
+  }
+
+  return {
+    enabled: true,
+    scoring: vegas ? 'vegas' : 'betterball',
+    pair1: {
+      playerIds: pair1Ids,
+      name: pairLabel(players, pair1Ids),
+      total: pair1Total,
+    },
+    pair2: {
+      playerIds: pair2Ids,
+      name: pairLabel(players, pair2Ids),
+      total: pair2Total,
+    },
+    pair1Wins,
+    pair2Wins,
+    thru,
+    matchStatus: thru ? matchPlayStatus(pair1Wins, pair2Wins) : 'No holes yet',
+    holes: holeRows,
+    lowestWins: vegas,
+  };
+}
+
 function scoreSixesGroup({ group, players, holes, scoreMap, maxHole }) {
   const pairTotals = {};
   const holeRows = [];
@@ -564,8 +684,19 @@ export function scoreRound({
 
   const groupResults = [];
   const entries = [];
+  const inFourballByGroup = {};
 
   for (const group of groups) {
+    if (group.inFourballPairs) {
+      inFourballByGroup[group.id] = scoreInFourballPairs({
+        group,
+        players,
+        holes,
+        scores: scoreMap,
+        format,
+        maxHole: 18,
+      });
+    }
     const drives = driveCounts(group, resolvedScores, 18);
     const minDrives = format.minDrives || 0;
     const driveTracker = group.playerIds
@@ -771,6 +902,7 @@ export function scoreRound({
     entries,
     groups: groupResults,
     resolvedScores,
+    inFourballByGroup,
   };
 }
 

@@ -1,5 +1,14 @@
 import { parseJson } from './db.js';
 import { id } from './ids.js';
+import {
+  canSelectPairs,
+  defaultPairs,
+  movePlayerToPair,
+  normalizePairs,
+  orderFromPairs,
+  pairsFromPair1,
+  swapPairs,
+} from './pairs.js';
 
 const MAX_GROUP_SIZE = 4;
 
@@ -24,30 +33,83 @@ export function isPairFormat(format) {
     || format.family === 'pairs_betterball';
 }
 
-function loadGroup(db, groupId, roundId) {
-  const row = db.prepare('SELECT * FROM groups WHERE id = ? AND round_id = ?').get(groupId, roundId);
-  if (!row) throw httpError('Fourball not found.', 404);
+function parsePairIds(value) {
+  const parsed = parseJson(value, null);
+  return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+}
+
+export function hydrateGroupPairs(group, format) {
+  const playerIds = group.playerIds || [];
+  const stored = normalizePairs(playerIds, group.pair1Ids, group.pair2Ids);
+  const pairFormat = isPairFormat(format);
+  const playerOrder = pairFormat ? orderFromPairs(playerIds, stored.pair1, stored.pair2) : playerIds;
+  return {
+    ...group,
+    playerIds: playerOrder,
+    pair1Ids: stored.pair1,
+    pair2Ids: stored.pair2,
+    inFourballPairs: Boolean(group.inFourballPairs) || pairFormat,
+  };
+}
+
+function groupFromRow(row) {
+  const playerIds = parseJson(row.player_ids_json, []);
+  const pairs = normalizePairs(playerIds, parsePairIds(row.pair1_ids_json), parsePairIds(row.pair2_ids_json));
   return {
     id: row.id,
     roundId: row.round_id,
     name: row.name,
     sortOrder: row.sort_order,
-    playerIds: parseJson(row.player_ids_json, []),
+    playerIds,
+    pair1Ids: pairs.pair1,
+    pair2Ids: pairs.pair2,
+    inFourballPairs: Boolean(row.in_fourball_pairs),
   };
 }
 
-function loadGroups(db, roundId) {
-  return db.prepare('SELECT * FROM groups WHERE round_id = ? ORDER BY sort_order ASC').all(roundId).map((row) => ({
-    id: row.id,
-    roundId: row.round_id,
-    name: row.name,
-    sortOrder: row.sort_order,
-    playerIds: parseJson(row.player_ids_json, []),
-  }));
+function loadGroup(db, groupId, roundId) {
+  const row = db.prepare('SELECT * FROM groups WHERE id = ? AND round_id = ?').get(groupId, roundId);
+  if (!row) throw httpError('Fourball not found.', 404);
+  return groupFromRow(row);
 }
 
-function saveGroupPlayers(db, groupId, playerIds) {
-  db.prepare('UPDATE groups SET player_ids_json = ? WHERE id = ?').run(JSON.stringify(playerIds), groupId);
+function loadGroups(db, roundId) {
+  return db.prepare('SELECT * FROM groups WHERE round_id = ? ORDER BY sort_order ASC').all(roundId).map(groupFromRow);
+}
+
+function saveGroupPlayers(db, groupId, playerIds, pairs = null) {
+  const nextPairs = pairs
+    ? normalizePairs(playerIds, pairs.pair1, pairs.pair2)
+    : defaultPairs(playerIds);
+  db.prepare(`
+    UPDATE groups
+    SET player_ids_json = ?, pair1_ids_json = ?, pair2_ids_json = ?
+    WHERE id = ?
+  `).run(
+    JSON.stringify(playerIds),
+    JSON.stringify(nextPairs.pair1),
+    JSON.stringify(nextPairs.pair2),
+    groupId,
+  );
+}
+
+function saveGroupPairs(db, group, pairs, { reorderPlayers = false, inFourballPairs } = {}) {
+  const nextPairs = normalizePairs(group.playerIds, pairs.pair1, pairs.pair2);
+  const nextPlayers = reorderPlayers
+    ? orderFromPairs(group.playerIds, nextPairs.pair1, nextPairs.pair2)
+    : group.playerIds;
+  db.prepare(`
+    UPDATE groups
+    SET player_ids_json = ?, pair1_ids_json = ?, pair2_ids_json = ?, in_fourball_pairs = ?
+    WHERE id = ?
+  `).run(
+    JSON.stringify(nextPlayers),
+    JSON.stringify(nextPairs.pair1),
+    JSON.stringify(nextPairs.pair2),
+    inFourballPairs == null ? (group.inFourballPairs ? 1 : 0) : (inFourballPairs ? 1 : 0),
+    group.id,
+  );
+  return { playerIds: nextPlayers, ...nextPairs };
 }
 
 function findGroupForPlayer(groups, playerId) {
@@ -316,7 +378,84 @@ export function swapGroupSlots(db, event, body = {}) {
   }
   const next = [...group.playerIds];
   [next[slotA], next[slotB]] = [next[slotB], next[slotA]];
-  saveGroupPlayers(db, group.id, next);
+  saveGroupPlayers(db, group.id, next, defaultPairs(next));
+}
+
+function roundFormat(db, round) {
+  return parseJson(round?.format_json, {});
+}
+
+export function setFourballPairs(db, event, body = {}) {
+  const round = ensureRound(db, event, body.roundId);
+  const group = loadGroup(db, body.groupId, round.id);
+  if (!canSelectPairs(group.playerIds)) {
+    throw httpError('Need at least three players in the fourball to select pairs.');
+  }
+
+  const format = roundFormat(db, round);
+  const pairFormat = isPairFormat(format);
+  let nextPairs = normalizePairs(group.playerIds, group.pair1Ids, group.pair2Ids);
+
+  if (body.swapPairs || body.action === 'swap-pairs') {
+    nextPairs = swapPairs(group.playerIds, nextPairs.pair1, nextPairs.pair2);
+  } else if (body.playerId && (body.pair === 1 || body.pair === 2 || body.pair === '1' || body.pair === '2')) {
+    nextPairs = movePlayerToPair(
+      group.playerIds,
+      nextPairs.pair1,
+      nextPairs.pair2,
+      body.playerId,
+      Number(body.pair),
+    );
+  } else if (Array.isArray(body.pair1) || Array.isArray(body.playerIds)) {
+    try {
+      nextPairs = pairsFromPair1(group.playerIds, body.pair1 || body.playerIds);
+    } catch (err) {
+      throw httpError(err.message);
+    }
+  } else if (Array.isArray(body.pair2)) {
+    try {
+      const pair2 = pairsFromPair1(group.playerIds, body.pair2);
+      nextPairs = { pair1: pair2.pair2, pair2: pair2.pair1 };
+    } catch (err) {
+      throw httpError(err.message);
+    }
+  }
+
+  const enableSide = body.inFourballPairs == null
+    ? (pairFormat ? true : (group.inFourballPairs || Boolean(body.pair1 || body.playerIds || body.playerId || body.swapPairs)))
+    : Boolean(body.inFourballPairs);
+
+  return saveGroupPairs(db, group, nextPairs, {
+    reorderPlayers: pairFormat,
+    inFourballPairs: enableSide,
+  });
+}
+
+export function setInFourballPairs(db, event, body = {}) {
+  const round = ensureRound(db, event, body.roundId);
+  const group = loadGroup(db, body.groupId, round.id);
+  if (!canSelectPairs(group.playerIds) && body.inFourballPairs) {
+    throw httpError('Need at least three players in the fourball to play in-fourball pairs.');
+  }
+  const format = roundFormat(db, round);
+  if (isPairFormat(format)) {
+    db.prepare('UPDATE groups SET in_fourball_pairs = 1 WHERE id = ?').run(group.id);
+    return { inFourballPairs: true };
+  }
+  const enabled = Boolean(body.inFourballPairs);
+  db.prepare('UPDATE groups SET in_fourball_pairs = ? WHERE id = ?').run(enabled ? 1 : 0, group.id);
+  return { inFourballPairs: enabled };
+}
+
+export function applyPairAction(db, event, body = {}) {
+  const action = String(body.action || '').trim();
+  const tx = db.transaction(() => {
+    if (action === 'toggle-in-fourball-pairs' || (body.inFourballPairs != null && !action && !body.pair1 && !body.playerId && !body.swapPairs)) {
+      return setInFourballPairs(db, event, body);
+    }
+    return setFourballPairs(db, event, body);
+  });
+  return tx();
 }
 
 export function fillGhostSlot(db, event, body = {}) {
@@ -365,6 +504,12 @@ export function applyFourballAction(db, event, body = {}) {
         return movePlayerToGroup(db, event, body);
       case 'swap':
         return swapGroupSlots(db, event, body);
+      case 'set-pairs':
+      case 'swap-pairs':
+      case 'move-to-pair':
+        return setFourballPairs(db, event, body);
+      case 'toggle-in-fourball-pairs':
+        return setInFourballPairs(db, event, body);
       case 'fill-ghost':
         return fillGhostSlot(db, event, body);
       case 'replace-ghost':

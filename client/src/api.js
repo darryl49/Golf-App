@@ -63,6 +63,7 @@ export const api = {
   updatePlayer: (code, playerId, body) => request(`/api/events/${code}/players/${playerId}`, { method: 'PUT', body: JSON.stringify(body) }),
   autoGroups: (code, roundId) => request(`/api/events/${code}/groups/auto`, { method: 'POST', body: JSON.stringify({ roundId }) }),
   saveGroups: (code, body) => request(`/api/events/${code}/groups`, { method: 'PUT', body: JSON.stringify(body) }),
+  pairs: (code, body) => request(`/api/events/${code}/pairs`, { method: 'POST', body: JSON.stringify(body) }),
   fourballs: async (code, body) => {
     const session = loadSession();
     const headers = { 'Content-Type': 'application/json' };

@@ -432,6 +432,7 @@ textarea { min-height: 96px; resize: vertical; }
 }
 .card .chip { background: var(--scorecard); }
 .chip.active { background: var(--rough); color: var(--white); }
+.chip:disabled { opacity: 0.45; }
 .page.dark .chip { background: #1c2c26; color: var(--white); }
 .page.dark .chip.active { background: var(--rough); }
 
@@ -517,3 +518,31 @@ textarea { min-height: 96px; resize: vertical; }
   line-height: 1.2;
 }
 .slot-picker .slot-btn { background: var(--scorecard); }
+
+.pair-picker { padding-top: 4px; }
+.pair-groups {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.pair-block {
+  background: var(--scorecard);
+  border-radius: 8px;
+  padding: 12px;
+  min-height: 72px;
+}
+.card .pair-block { background: var(--scorecard); }
+.pair-block strong { display: block; font-size: 16px; margin-bottom: 4px; }
+.pair-block p { margin: 0; font-size: 15px; font-weight: 600; }
+.pair-status {
+  background: var(--scorecard);
+  border-radius: 8px;
+  padding: 12px;
+}
+.pair-status p { margin: 6px 0 0; }
+.pair-status.compact { padding: 10px 12px; }
+.pair-heading {
+  margin: 8px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+}

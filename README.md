@@ -59,6 +59,7 @@ The persistent disk keeps scores and events across deploys. Without the disk, Re
 - Shambles and Scramble can set a minimum drives-per-player quota, including Off.
 - Hole pars and Stroke Indexes come from the selected tee, including ladies’ cards where they differ
 - Vegas Pairs combine each pair’s two hole scores low-digit-first (`4` and `5` = `45`). A birdie or eagle flips the opposing pair. Lowest cumulative total wins.
-- Pairs betterball Stableford uses A&B and C&D. Each pair keeps the better Stableford score on the hole. Highest pair total wins.
+- Pairs betterball Stableford uses Pair 1 and Pair 2. Each pair keeps the better Stableford score on the hole. Highest pair total wins.
+- Inside any fourball with three or four players, the Organiser or the players can tap **Select pairs** to set Pair 1 and Pair 2. Pair formats use those pairs for official scoring. Other formats can turn on an in-fourball Pair 1 vs Pair 2 Betterball Stableford game that stays on the fourball and does not change the round or Season Leaderboard.
 - Fourball best 2 Stableford counts the best two Stableford scores on each hole. Every player plays their own ball, with no drive picker.
 - Shambles uses a live drive tracker (`3/3 ✓`) and highlights the best Stableford scores that count on each hole.

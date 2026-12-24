@@ -5,9 +5,10 @@ import {
   recommendedAllowance,
   shotMap,
 } from './scoring/handicap.js';
-import { attachTeamHandicaps, publicLeaderboard, scoreRound } from './scoring/engine.js';
+import { attachTeamHandicaps, publicLeaderboard, scoreInFourballPairs, scoreRound } from './scoring/engine.js';
 import { applyFormatOverrides, defaultFormat } from './scoring/parser.js';
-import { groupScoreMap, isPairFormat, resolveRoundStatus, rosterForEvent } from './groupService.js';
+import { groupScoreMap, hydrateGroupPairs, isPairFormat, resolveRoundStatus, rosterForEvent } from './groupService.js';
+import { canSelectPairs } from './pairs.js';
 
 function courseFromRow(row) {
   if (!row) return null;
@@ -55,6 +56,11 @@ function loadPlayers(db, eventId) {
   }));
 }
 
+function parsePairIds(value) {
+  const parsed = parseJson(value, null);
+  return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+}
+
 function loadGroups(db, roundId) {
   return db.prepare('SELECT * FROM groups WHERE round_id = ? ORDER BY sort_order ASC').all(roundId).map((g) => ({
     id: g.id,
@@ -62,6 +68,9 @@ function loadGroups(db, roundId) {
     name: g.name,
     sortOrder: g.sort_order,
     playerIds: parseJson(g.player_ids_json, []),
+    pair1Ids: parsePairIds(g.pair1_ids_json),
+    pair2Ids: parsePairIds(g.pair2_ids_json),
+    inFourballPairs: Boolean(g.in_fourball_pairs),
   }));
 }
 
@@ -144,7 +153,7 @@ export function hydrateRound(db, event, round) {
       shots: tee ? shotMap(hcps.playingHandicap, tee.holes) : [],
     };
   });
-  let groups = loadGroups(db, round.id);
+  let groups = loadGroups(db, round.id).map((group) => hydrateGroupPairs(group, format));
   groups = attachTeamHandicaps(groups, players, format);
   const scores = loadScores(db, round.id);
   const teamHoles = loadTeamHoles(db, round.id);
@@ -264,30 +273,51 @@ export function buildEventPayload(db, event, options = {}) {
     roster: allocation.roster,
     unassignedPlayers: allocation.unassignedPlayers,
     unassignedMembers: allocation.unassignedMembers,
-    groups: groups.map((g) => ({
-      ...g,
-      thru: scored.groups.find((sg) => sg.groupId === g.id)?.thru
-        ?? Math.max(0, ...g.playerIds.map((pid) => scored.entries.find((e) => e.id === pid)?.thru || 0)),
-      locked: scored.groups.find((sg) => sg.groupId === g.id)?.locked || false,
-      statusLabel: scored.groups.find((sg) => sg.groupId === g.id)?.statusLabel,
-      driveTracker: scored.groups.find((sg) => sg.groupId === g.id)?.driveTracker || [],
-      slots: [0, 1, 2, 3].map((slot) => {
-        const playerId = g.playerIds[slot] || null;
-        const player = playerId ? players.find((item) => item.id === playerId) : null;
-        return {
-          slot,
-          label: pairFormat ? slotLabels[slot] : `Player ${slot + 1}`,
-          pair: pairFormat ? (slot < 2 ? 1 : 2) : null,
-          playerId,
-          name: player?.name || null,
-          isGhost: Boolean(player?.isGhost),
-          playingHandicap: player?.playingHandicap ?? null,
-          courseHandicap: player?.courseHandicap ?? null,
-        };
-      }),
-      pair1: pairFormat ? g.playerIds.slice(0, 2) : null,
-      pair2: pairFormat ? g.playerIds.slice(2, 4) : null,
-    })),
+    groups: groups.map((g) => {
+      const showPairs = pairFormat || g.inFourballPairs;
+      const pair1 = g.pair1Ids || [];
+      const pair2 = g.pair2Ids || [];
+      const slotPlayers = pairFormat ? g.playerIds : g.playerIds;
+      let inFourball = scored.inFourballByGroup?.[g.id] || null;
+      if (g.inFourballPairs) {
+        inFourball = scoreInFourballPairs({
+          group: g,
+          players,
+          holes: tee?.holes || [],
+          scores: scored.resolvedScores || scores,
+          format,
+          maxHole: 18,
+        });
+      }
+      return {
+        ...g,
+        thru: scored.groups.find((sg) => sg.groupId === g.id)?.thru
+          ?? Math.max(0, ...g.playerIds.map((pid) => scored.entries.find((e) => e.id === pid)?.thru || 0)),
+        locked: scored.groups.find((sg) => sg.groupId === g.id)?.locked || false,
+        statusLabel: scored.groups.find((sg) => sg.groupId === g.id)?.statusLabel,
+        driveTracker: scored.groups.find((sg) => sg.groupId === g.id)?.driveTracker || [],
+        canSelectPairs: canSelectPairs(g.playerIds),
+        slots: [0, 1, 2, 3].map((slot) => {
+          const playerId = slotPlayers[slot] || null;
+          const player = playerId ? players.find((item) => item.id === playerId) : null;
+          const pairNumber = pair1.includes(playerId) ? 1 : pair2.includes(playerId) ? 2 : null;
+          return {
+            slot,
+            label: pairFormat ? slotLabels[slot] : `Player ${slot + 1}`,
+            pair: showPairs ? pairNumber : (pairFormat ? (slot < 2 ? 1 : 2) : null),
+            playerId,
+            name: player?.name || null,
+            isGhost: Boolean(player?.isGhost),
+            playingHandicap: player?.playingHandicap ?? null,
+            courseHandicap: player?.courseHandicap ?? null,
+          };
+        }),
+        pair1: showPairs || canSelectPairs(g.playerIds) ? pair1 : null,
+        pair2: showPairs || canSelectPairs(g.playerIds) ? pair2 : null,
+        inFourballPairs: Boolean(g.inFourballPairs),
+        inFourball: g.inFourballPairs ? inFourball : null,
+      };
+    }),
     scores: visible.scores,
     teamHoles: visible.teamHoles,
     leaderboard,

@@ -37,7 +37,7 @@ import {
 import { id, organiserPin, token } from './ids.js';
 import { defaultFormat, formatFromRequest, QUICK_FORMATS, roundOrganiserFields } from './scoring/parser.js';
 import { publicLeaderboard } from './scoring/engine.js';
-import { applyFourballAction, resolveRoundStatus } from './groupService.js';
+import { applyFourballAction, applyPairAction, resolveRoundStatus } from './groupService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -601,6 +601,24 @@ export function createApp(db) {
     });
     tx();
     res.json(buildEventPayload(db, event, { roundId, organiser: true }));
+  });
+
+  app.post('/api/events/:code/pairs', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    try {
+      applyPairAction(db, event, req.body || {});
+      const roundId = req.body?.roundId || event.current_round_id;
+      res.json(buildEventPayload(db, getEventByCode(db, event.code), {
+        roundId,
+        viewerGroupId: req.body?.groupId || null,
+        organiser: isOrganiser(event, req),
+      }));
+    } catch (err) {
+      res.status(err.status || 500).json({
+        error: err.message || 'Could not update the pairs.',
+      });
+    }
   });
 
   app.post('/api/events/:code/fourballs', (req, res) => {
