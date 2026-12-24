@@ -83,6 +83,7 @@ export const api = {
   saveCourse: (body) => request('/api/courses', { method: 'POST', body: JSON.stringify(body) }),
   lookupJoin: (code) => request(`/api/join/${code}`),
   demoSociety: () => request('/api/demo-society'),
+  wednesdayFiddle: () => request('/api/wednesday-fiddle'),
   createSociety: (body) => request('/api/societies', { method: 'POST', body: JSON.stringify(body) }),
   unlockSociety: (code, pin) => request(`/api/societies/${code}/admin`, { method: 'POST', body: JSON.stringify({ pin }) }),
   society: (code, year) => request(`/api/societies/${code}${year ? `?year=${year}` : ''}`),

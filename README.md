@@ -13,6 +13,7 @@ UK English throughout: Organiser, Fourball, Handicap, Stableford.
 - Live multi-group leaderboards with closing-holes blackout (default after hole 15), enforced on the server.
 - Demo trip: two rounds, five fourballs, Shambles then Vegas Pairs.
 - Society section: create a society, keep a persistent member roster, and view a full-year Season Leaderboard. Demo society `SOC-2026` (Admin PIN `1357`) is pre-seeded with Paphos rounds across 2025 and 2026.
+- Built-in society: **The Wednesday Fiddle** (`TWF-2026`, Admin PIN `1357`) is upserted on startup with 46 members and the 2026 Order of Merit (Best 15 to count). If that society already exists, startup leaves handicaps, roster edits, removals and played rounds untouched.
 - Pre-round setup: the Organiser can set the format, course, tees, allowance, drives and blackout while the round is still in Setup, allocate players into fourballs from the society roster, trip list or a guest, and start scoring at the first tee.
 - Fourball amendments: drop, substitute, move or swap players, fill a gap with a Ghost, and keep society roster members even when they leave the round. If scores already exist, the Organiser confirms before a scored player is dropped.
 - Pre-loaded courses include Secret Valley, Elea Estate, Aphrodite Hills and Minthis in Paphos, Cyprus. Built-in courses sync on startup, so a Render deploy adds them without wiping trips or scores.
@@ -46,7 +47,7 @@ Production serves the built frontend and the API from the same Node process on `
    - `healthCheckPath`: `/api/health`
    - a persistent disk mounted at `/var/data`
    - `DATABASE_PATH=/var/data/foremat.db`
-4. Open the service URL. Tap **View 2026 season standings** for the demo society (`SOC-2026`, Admin PIN `1357`), or **Try the demo trip**. The demo trip join code is `PAR-482` and the Organiser PIN is `2468`.
+4. Open the service URL. Tap **Open The Wednesday Fiddle** (`TWF-2026`, Admin PIN `1357`) or **View 2026 season standings** for the demo society (`SOC-2026`, Admin PIN `1357`), or **Try the demo trip**. The demo trip join code is `PAR-482` and the Organiser PIN is `2468`.
 
 The persistent disk keeps scores and events across deploys. Without the disk, Render’s filesystem is ephemeral.
 

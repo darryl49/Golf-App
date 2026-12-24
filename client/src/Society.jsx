@@ -123,8 +123,8 @@ export function CreateSocietyPage() {
         />
         <OptionCard
           selected={form.scoringRule === 'best_n'}
-          title="Best N rounds count"
-          desc="Keep each player’s strongest rounds only."
+          title="Best N to count"
+          desc="Keep each player’s strongest rounds only, such as Best 15 to count."
           onClick={() => setForm({ ...form, scoringRule: 'best_n' })}
         />
         {form.scoringRule === 'best_n' && (
@@ -187,8 +187,10 @@ export function SocietySeasonPage() {
             <Wordmark main="#FFFFFF" ring="#FF7A52" />
             <Link to="/" style={{ color: '#B9C9BD', textDecoration: 'none', fontWeight: 600, minHeight: 48, display: 'inline-flex', alignItems: 'center' }}>Home</Link>
           </div>
-          <h1 className="screen-title" style={{ color: '#FFFFFF', marginTop: 16 }}>{season.headline}</h1>
+          <h1 className="screen-title" style={{ color: '#FFFFFF', marginTop: 16 }}>{season.orderOfMeritTitle || season.headline}</h1>
           <p className="muted">{data.society.name} · {season.scoringRuleLabel}</p>
+          {season.orderOfMeritTitle && <p className="muted">{season.headline}</p>}
+          {season.asOfLabel && <p className="muted">Standings as of {season.asOfLabel}</p>}
           <p className="muted">{season.pointsLegend || '1st +7 · 2nd +5 · 3rd +3 · Field +1 · Last −2'}</p>
         </div>
 
@@ -216,15 +218,32 @@ export function SocietySeasonPage() {
                   <div>
                     <strong>{entry.name}</strong>
                     <div className="muted">
-                      Index {entry.handicapIndex} · {entry.roundsPlayed} round{entry.roundsPlayed === 1 ? '' : 's'}
-                      {metric === 'stableford' ? ` · Avg ${entry.stablefordAverage}` : ` · Stableford ${entry.stablefordTotal}`}
+                      Qualifiers {entry.qualifiersLabel || entry.roundsPlayed}
+                      {` · Gross ${entry.grossPoints ?? entry.seasonPoints}`}
+                      {` · Penalties ${entry.penalties ?? 0}`}
+                      {metric === 'stableford' ? ` · Avg ${entry.stablefordAverage}` : ''}
                     </div>
                   </div>
-                  <div className={`leader-score ${entry.position === 1 ? 'lead' : ''}`}>{score}</div>
+                  <div className={`leader-score ${entry.position === 1 ? 'lead' : ''} ${score < 0 ? 'negative' : ''}`}>{score}</div>
                 </button>
                 {open && (
                   <div className="season-history">
                     <p className="muted">{entry.name} · {season.year} rounds</p>
+                    {entry.baseline && (
+                      <div className="history-row">
+                        <div className="history-main">
+                          <strong>Opening Order of Merit</strong>
+                          <div className="muted">
+                            Qualifiers {entry.baseline.qualifiersPlayed}
+                            {entry.baseline.countedRounds < entry.baseline.qualifiersPlayed ? ` (${entry.baseline.countedRounds})` : ''}
+                            {` · Gross ${entry.baseline.grossPoints} · Penalties ${entry.baseline.penalties}`}
+                          </div>
+                        </div>
+                        <div className="history-score">
+                          <span>{entry.baseline.totalPoints} pts</span>
+                        </div>
+                      </div>
+                    )}
                     {entry.history.map((row) => (
                       <Link key={row.roundId} to={`/e/${row.eventCode}/leaderboard`} className="history-row">
                         <div className="history-main">
@@ -237,7 +256,7 @@ export function SocietySeasonPage() {
                         </div>
                       </Link>
                     ))}
-                    {!entry.history.length && <p className="muted">No rounds played this year.</p>}
+                    {!entry.history.length && !entry.baseline && <p className="muted">No rounds played this year.</p>}
                   </div>
                 )}
               </div>
@@ -257,7 +276,13 @@ export function SocietySeasonPage() {
               <div className="muted">{round.winnerName ? `${round.winnerName} won` : 'In play'}</div>
             </Link>
           ))}
-          {!season.rounds.length && <p className="muted">No rounds played in {season.year}.</p>}
+          {!season.rounds.length && (
+            <p className="muted">
+              {season.orderOfMerit
+                ? `Opening ${season.year} Order of Merit is on the table. New FOREmat rounds will add to these standings.`
+                : `No rounds played in ${season.year}.`}
+            </p>
+          )}
         </div>
         {session?.societyCode === code && session?.societyAdminToken && (
           <Link to={`/s/${code}/admin`} className="btn" style={{ textDecoration: 'none', display: 'grid', placeItems: 'center' }}>Open society admin</Link>
@@ -277,6 +302,7 @@ export function SocietyRosterPage() {
       <div className="page stack">
         <h1 className="screen-title">Society roster</h1>
         <p className="muted">{data.society.name} · Join code {data.society.code}</p>
+        <p className="muted">{data.members.length} player{data.members.length === 1 ? '' : 's'} · Handicap Index can be edited in Admin.</p>
         <p className="muted">Players stay on this roster and in the season history unless the Admin removes them.</p>
         {data.members.map((member) => (
           <div className="card spread" key={member.id}>

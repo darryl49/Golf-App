@@ -91,6 +91,22 @@ function ensureSocietyTables(db) {
       created_at TEXT NOT NULL,
       FOREIGN KEY (society_id) REFERENCES societies(id)
     );
+
+    CREATE TABLE IF NOT EXISTS society_season_baselines (
+      society_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      year INTEGER NOT NULL,
+      qualifiers_played INTEGER NOT NULL,
+      counted_rounds INTEGER NOT NULL,
+      gross_points INTEGER NOT NULL,
+      penalties INTEGER NOT NULL,
+      total_points INTEGER NOT NULL,
+      as_of TEXT,
+      sort_order INTEGER,
+      PRIMARY KEY (society_id, member_id, year),
+      FOREIGN KEY (society_id) REFERENCES societies(id),
+      FOREIGN KEY (member_id) REFERENCES society_members(id)
+    );
   `);
 }
 

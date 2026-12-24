@@ -329,7 +329,7 @@ test('best N rounds keeps only the strongest scores in the season total', async 
     assert.ok(priyaBest.seasonPoints > priyaAll.seasonPoints);
     assert.equal(priyaAll.seasonPoints, 12);
     assert.equal(priyaBest.seasonPoints, 14);
-    assert.match(best.scoringRuleLabel, /Best 2 of 3 rounds/);
+    assert.match(best.scoringRuleLabel, /Best 2 to count/);
   });
 });
 
