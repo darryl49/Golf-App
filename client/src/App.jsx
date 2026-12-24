@@ -340,6 +340,20 @@ function Landing() {
     }
   };
 
+  const openWednesdayFiddle = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const society = await api.wednesdayFiddle();
+      update({ societyCode: society.code, demoSocietyPin: society.pin });
+      navigate(`/s/${society.code}/season`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const joinCode = async () => {
     const next = code.toUpperCase();
     try {
@@ -367,6 +381,7 @@ function Landing() {
             <button className="btn dark" onClick={() => navigate('/start')}>Start a round</button>
             <button className="btn secondary" onClick={() => navigate('/society/new')}>Create a society</button>
             <button className="btn secondary" onClick={() => setJoinOpen(true)}>Join with a code</button>
+            <button className="btn secondary" onClick={openWednesdayFiddle} disabled={busy}>Open The Wednesday Fiddle</button>
             <button className="btn secondary" onClick={openDemoSeason} disabled={busy}>View 2026 season standings</button>
             <button className="btn secondary" onClick={startDemo} disabled={busy}>Try the demo trip</button>
           </>
@@ -1035,7 +1050,11 @@ function LeaderboardPage() {
                     <div className="pos">{entry.position}</div>
                     <div>
                       <strong>{entry.name}</strong>
-                      <div className="muted">Index {entry.handicapIndex} · {entry.roundsPlayed} round{entry.roundsPlayed === 1 ? '' : 's'} · Stableford {entry.stablefordTotal}</div>
+                      <div className="muted">
+                        Qualifiers {entry.qualifiersLabel || entry.roundsPlayed}
+                        {` · Gross ${entry.grossPoints ?? entry.seasonPoints}`}
+                        {` · Penalties ${entry.penalties ?? 0}`}
+                      </div>
                     </div>
                     <div className={`leader-score ${entry.position === 1 ? 'lead' : ''}`}>{entry.seasonPoints}</div>
                   </button>

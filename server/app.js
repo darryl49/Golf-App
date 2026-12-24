@@ -6,6 +6,12 @@ import { COURSES, defaultTeeId, findTee } from './data/courses.js';
 import { createDemoTrip, DEMO_CODE, DEMO_PIN, ensureDemoTrip } from './demo.js';
 import { createDemoSociety, DEMO_SOCIETY_CODE, DEMO_SOCIETY_PIN, ensureDemoSociety } from './societyDemo.js';
 import {
+  ensureWednesdayFiddle,
+  WEDNESDAY_FIDDLE_CODE,
+  WEDNESDAY_FIDDLE_NAME,
+  WEDNESDAY_FIDDLE_PIN,
+} from './wednesdayFiddle.js';
+import {
   addSocietyMember,
   buildSeasonLeaderboard,
   createSociety,
@@ -122,6 +128,15 @@ export function createApp(db) {
   app.get('/api/demo-society', (_req, res) => {
     const society = ensureDemoSociety(db);
     res.json({ code: society.code, pin: DEMO_SOCIETY_PIN, name: society.name });
+  });
+
+  app.get('/api/wednesday-fiddle', (_req, res) => {
+    const society = ensureWednesdayFiddle(db);
+    res.json({
+      code: society.code,
+      pin: WEDNESDAY_FIDDLE_PIN,
+      name: society.name || WEDNESDAY_FIDDLE_NAME,
+    });
   });
 
   app.get('/api/join/:code', (req, res) => {
@@ -707,4 +722,4 @@ export function createApp(db) {
   return app;
 }
 
-export { DEMO_CODE, DEMO_PIN, DEMO_SOCIETY_CODE, DEMO_SOCIETY_PIN };
+export { DEMO_CODE, DEMO_PIN, DEMO_SOCIETY_CODE, DEMO_SOCIETY_PIN, WEDNESDAY_FIDDLE_CODE, WEDNESDAY_FIDDLE_PIN };

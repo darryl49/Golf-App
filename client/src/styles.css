@@ -344,6 +344,11 @@ textarea { min-height: 96px; resize: vertical; }
   text-align: left;
   min-height: 64px;
 }
+.season-row .muted {
+  font-size: 15px;
+  line-height: 1.35;
+}
+.leader-score.negative { color: var(--coral); }
 .season-history {
   padding: 4px 0 12px 36px;
 }

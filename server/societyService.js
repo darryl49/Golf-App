@@ -58,12 +58,38 @@ export function getSocietyMember(db, societyId, memberId) {
   );
 }
 
-function scoringRuleLabel(society, roundsPlayed) {
+function scoringRuleLabel(society) {
   if (society.scoring_rule === 'best_n' && society.best_n) {
-    if (!roundsPlayed || roundsPlayed < society.best_n) return `Best ${society.best_n} rounds`;
-    return `Best ${society.best_n} of ${roundsPlayed} rounds`;
+    return `Best ${society.best_n} to count`;
   }
   return 'All rounds count';
+}
+
+function qualifiersLabel(played, counted) {
+  if (played > counted) return `${played} (${counted})`;
+  return String(played);
+}
+
+function splitSeasonPoints(points) {
+  const value = Number(points) || 0;
+  if (value < 0) return { gross: 0, penalties: value };
+  return { gross: value, penalties: 0 };
+}
+
+function listSeasonBaselines(db, societyId, year) {
+  try {
+    return db.prepare(`
+      SELECT * FROM society_season_baselines
+      WHERE society_id = ? AND year = ?
+    `).all(societyId, year);
+  } catch {
+    return [];
+  }
+}
+
+function formatAsOfLabel(value) {
+  if (!value) return null;
+  return formatPlayedOn(value);
 }
 
 function roundYear(round, event) {
@@ -322,6 +348,8 @@ export function buildSeasonLeaderboard(db, society, year) {
   const members = listSocietyMembers(db, society.id, { includeRemoved: true });
   const activeIds = new Set(members.filter((m) => !m.removed).map((m) => m.id));
   const rounds = listSocietyRounds(db, society, seasonYear);
+  const baselines = listSeasonBaselines(db, society.id, seasonYear);
+  const baselineByMember = new Map(baselines.map((row) => [row.member_id, row]));
   const byMember = new Map();
 
   for (const member of members) {
@@ -357,29 +385,56 @@ export function buildSeasonLeaderboard(db, society, year) {
   }
 
   const useBestN = society.scoring_rule === 'best_n' && society.best_n > 0;
+  const bestN = useBestN ? society.best_n : null;
   const entries = [...byMember.values()].map((member) => {
     const played = member.rounds;
+    const baseline = baselineByMember.get(member.id) || null;
     const countedPoints = useBestN ? bestNSlice(played, society.best_n, 'seasonPoints') : played;
     const countedStableford = useBestN ? bestNSlice(played, society.best_n, 'stableford') : played;
-    const seasonPoints = countedPoints.reduce((sum, row) => sum + row.seasonPoints, 0);
+    const newPoints = countedPoints.reduce((sum, row) => sum + row.seasonPoints, 0);
+    const newGross = countedPoints.reduce((sum, row) => sum + splitSeasonPoints(row.seasonPoints).gross, 0);
+    const newPenalties = countedPoints.reduce((sum, row) => sum + splitSeasonPoints(row.seasonPoints).penalties, 0);
     const stablefordTotal = countedStableford.reduce((sum, row) => sum + row.stableford, 0);
-    const roundsPlayed = played.length;
-    const countedRounds = countedPoints.length;
+    const baselinePlayed = baseline ? Number(baseline.qualifiers_played) || 0 : 0;
+    const baselineCounted = baseline ? Number(baseline.counted_rounds) || 0 : 0;
+    const roundsPlayed = baselinePlayed + played.length;
+    let countedRounds = baselineCounted + countedPoints.length;
+    if (bestN) countedRounds = Math.min(bestN, Math.max(countedRounds, Math.min(bestN, roundsPlayed)));
+    const seasonPoints = (baseline ? Number(baseline.total_points) || 0 : 0) + newPoints;
+    const grossPoints = (baseline ? Number(baseline.gross_points) || 0 : 0) + newGross;
+    const penalties = (baseline ? Number(baseline.penalties) || 0 : 0) + newPenalties;
     return {
       id: member.id,
       name: member.name,
       handicapIndex: member.handicapIndex,
       roundsPlayed,
       countedRounds,
+      qualifiersLabel: qualifiersLabel(roundsPlayed, countedRounds),
       seasonPoints,
+      grossPoints,
+      penalties,
       stablefordTotal,
       stablefordAverage: countedRounds ? Math.round((stablefordTotal / countedRounds) * 10) / 10 : 0,
+      seedOrder: baseline?.sort_order ?? null,
+      baseline: baseline
+        ? {
+          qualifiersPlayed: baselinePlayed,
+          countedRounds: baselineCounted,
+          grossPoints: Number(baseline.gross_points) || 0,
+          penalties: Number(baseline.penalties) || 0,
+          totalPoints: Number(baseline.total_points) || 0,
+          asOf: baseline.as_of || null,
+        }
+        : null,
       history: [...played].sort((a, b) => String(b.playedOn).localeCompare(String(a.playedOn))),
     };
   });
 
   entries.sort((a, b) => {
     if (b.seasonPoints !== a.seasonPoints) return b.seasonPoints - a.seasonPoints;
+    if (a.seedOrder != null && b.seedOrder != null && a.seedOrder !== b.seedOrder) {
+      return a.seedOrder - b.seedOrder;
+    }
     if (b.stablefordTotal !== a.stablefordTotal) return b.stablefordTotal - a.stablefordTotal;
     return a.name.localeCompare(b.name);
   });
@@ -395,17 +450,23 @@ export function buildSeasonLeaderboard(db, society, year) {
     const eventRounds = db.prepare('SELECT * FROM rounds WHERE event_id = ?').all(event.id);
     for (const round of eventRounds) years.add(roundYear(round, event));
   }
+  for (const row of baselines) years.add(row.year);
 
   const leader = entries.find((e) => e.roundsPlayed > 0) || entries[0] || null;
-  const maxRounds = entries.reduce((max, entry) => Math.max(max, entry.roundsPlayed), 0);
+  const asOf = baselines.find((row) => row.as_of)?.as_of || null;
+  const hasBaseline = baselines.length > 0;
 
   return {
     year: seasonYear,
     years: [...years].filter(Boolean).sort((a, b) => a - b),
     scoringRule: society.scoring_rule,
     bestN: society.best_n,
-    scoringRuleLabel: scoringRuleLabel(society, maxRounds),
+    scoringRuleLabel: scoringRuleLabel(society),
     pointsLegend: SEASON_POINTS_LEGEND,
+    orderOfMerit: hasBaseline,
+    orderOfMeritTitle: hasBaseline ? `${seasonYear} Order of Merit` : null,
+    asOf,
+    asOfLabel: formatAsOfLabel(asOf),
     leaderName: leader?.name || null,
     headline: leader?.roundsPlayed
       ? `${leader.name.split(' ')[0]} leads the ${seasonYear} standings`
@@ -438,7 +499,7 @@ export function societyPayload(db, society, { admin = false, year } = {}) {
       seasonYear: society.season_year,
       scoringRule: society.scoring_rule,
       bestN: society.best_n,
-      scoringRuleLabel: scoringRuleLabel(society, season.entries.reduce((max, e) => Math.max(max, e.roundsPlayed), 0)),
+      scoringRuleLabel: scoringRuleLabel(society),
       createdAt: society.created_at,
     },
     members,
