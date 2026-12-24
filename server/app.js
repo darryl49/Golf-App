@@ -31,6 +31,7 @@ import {
 import { id, organiserPin, token } from './ids.js';
 import { defaultFormat, formatFromRequest, QUICK_FORMATS, roundOrganiserFields } from './scoring/parser.js';
 import { publicLeaderboard } from './scoring/engine.js';
+import { applyFourballAction, resolveRoundStatus } from './groupService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -260,16 +261,16 @@ export function createApp(db) {
     `).run(eventId, code, name, kind, pin, organiserToken, req.body?.blackoutAfterHole ?? 15, roundId, now);
 
     db.prepare(`
-      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on)
-      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on, status)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'setup')
     `).run(roundId, eventId, kind === 'trip' ? 'Round 1' : 'Society Round', courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer, now.slice(0, 10));
 
     if (kind === 'trip' && Number(req.body?.rounds) > 1) {
       const total = Math.min(6, Number(req.body.rounds));
       for (let n = 2; n <= total; n += 1) {
         db.prepare(`
-          INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'setup')
         `).run(id('rnd_'), eventId, `Round ${n}`, n, courseId, teeId, JSON.stringify(format), format.sourceText, organiserFields.handicapAllowance, organiserFields.minDrivesPerPlayer, now.slice(0, 10));
       }
     }
@@ -353,6 +354,10 @@ export function createApp(db) {
     const round = getRound(db, roundId);
     if (!round || round.event_id !== event.id) {
       res.status(400).json({ error: 'Round not found.' });
+      return;
+    }
+    if (resolveRoundStatus(round) === 'setup') {
+      res.status(409).json({ error: 'The Organiser has not started this round yet.' });
       return;
     }
     const groupId = req.body?.groupId;
@@ -550,16 +555,67 @@ export function createApp(db) {
     if (!requireOrganiser(event, req, res)) return;
     const roundId = req.body?.roundId || event.current_round_id;
     const players = db.prepare('SELECT id FROM players WHERE event_id = ? ORDER BY name').all(event.id);
+    const existing = db.prepare('SELECT * FROM groups WHERE round_id = ? ORDER BY sort_order').all(roundId);
     const tx = db.transaction(() => {
-      db.prepare('DELETE FROM groups WHERE round_id = ?').run(roundId);
-      for (let i = 0; i < players.length; i += 4) {
-        const slice = players.slice(i, i + 4).map((p) => p.id);
-        db.prepare('INSERT INTO groups (id, round_id, name, sort_order, player_ids_json) VALUES (?, ?, ?, ?, ?)')
-          .run(id('grp_'), roundId, `Fourball ${Math.floor(i / 4) + 1}`, Math.floor(i / 4) + 1, JSON.stringify(slice));
+      if (!existing.length) {
+        for (let i = 0; i < players.length; i += 4) {
+          const slice = players.slice(i, i + 4).map((p) => p.id);
+          db.prepare('INSERT INTO groups (id, round_id, name, sort_order, player_ids_json) VALUES (?, ?, ?, ?, ?)')
+            .run(id('grp_'), roundId, `Fourball ${Math.floor(i / 4) + 1}`, Math.floor(i / 4) + 1, JSON.stringify(slice));
+        }
+        return;
+      }
+      const assigned = new Set(existing.flatMap((group) => JSON.parse(group.player_ids_json || '[]')));
+      const remaining = players.map((p) => p.id).filter((pid) => !assigned.has(pid));
+      const groups = existing.map((group) => ({
+        id: group.id,
+        playerIds: JSON.parse(group.player_ids_json || '[]'),
+      }));
+      for (const playerId of remaining) {
+        let target = groups.find((group) => group.playerIds.length < 4);
+        if (!target) {
+          const groupId = id('grp_');
+          db.prepare('INSERT INTO groups (id, round_id, name, sort_order, player_ids_json) VALUES (?, ?, ?, ?, ?)')
+            .run(groupId, roundId, `Fourball ${groups.length + 1}`, groups.length + 1, JSON.stringify([]));
+          target = { id: groupId, playerIds: [] };
+          groups.push(target);
+        }
+        target.playerIds.push(playerId);
+        db.prepare('UPDATE groups SET player_ids_json = ? WHERE id = ?').run(JSON.stringify(target.playerIds), target.id);
       }
     });
     tx();
     res.json(buildEventPayload(db, event, { roundId, organiser: true }));
+  });
+
+  app.post('/api/events/:code/fourballs', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    try {
+      applyFourballAction(db, event, req.body || {});
+      const roundId = req.body?.roundId || event.current_round_id;
+      res.json(buildEventPayload(db, getEventByCode(db, event.code), { roundId, organiser: true }));
+    } catch (err) {
+      res.status(err.status || 500).json({
+        error: err.message || 'Could not update the fourballs.',
+        needsConfirm: Boolean(err.needsConfirm),
+        scoreCount: err.scoreCount || 0,
+        playerId: err.playerId || null,
+      });
+    }
+  });
+
+  app.post('/api/events/:code/rounds/:roundId/start', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    if (!requireOrganiser(event, req, res)) return;
+    try {
+      applyFourballAction(db, event, { action: 'start', roundId: req.params.roundId });
+      res.json(buildEventPayload(db, getEventByCode(db, event.code), { roundId: req.params.roundId, organiser: true }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not start the round.' });
+    }
   });
 
   app.post('/api/events/:code/reveal', (req, res) => {
@@ -585,8 +641,8 @@ export function createApp(db) {
     const course = getCourse(db, courseId);
     const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
     db.prepare(`
-      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'setup')
     `).run(
       roundId,
       event.id,

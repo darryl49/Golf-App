@@ -7,6 +7,7 @@ import {
 } from './scoring/handicap.js';
 import { attachTeamHandicaps, publicLeaderboard, scoreRound } from './scoring/engine.js';
 import { applyFormatOverrides, defaultFormat } from './scoring/parser.js';
+import { groupScoreMap, isPairFormat, resolveRoundStatus, rosterForEvent } from './groupService.js';
 
 function courseFromRow(row) {
   if (!row) return null;
@@ -187,6 +188,10 @@ export function buildEventPayload(db, event, options = {}) {
   const rounds = db.prepare('SELECT * FROM rounds WHERE event_id = ? ORDER BY round_number ASC').all(event.id);
   const currentRound = rounds.find((r) => r.id === (roundId || event.current_round_id)) || rounds[0];
   const { format, course, tee, players, groups, scores, teamHoles, scored } = scoreEventRound(db, event, currentRound);
+  const allocation = rosterForEvent(db, event, players, groups);
+  const scoreCounts = groupScoreMap(db, currentRound.id);
+  const pairFormat = isPairFormat(format);
+  const slotLabels = ['A', 'B', 'C', 'D'];
   const visible = stripLockedScores(scores, teamHoles, {
     viewerGroupId,
     organiser,
@@ -234,6 +239,7 @@ export function buildEventPayload(db, event, options = {}) {
       format: resolveRoundFormat(r),
       handicapAllowance: r.handicap_allowance ?? parseJson(r.format_json, {}).allowancePercent ?? null,
       minDrivesPerPlayer: r.min_drives_per_player ?? parseJson(r.format_json, {}).minDrives ?? 0,
+      status: resolveRoundStatus(r),
     })),
     round: {
       id: currentRound.id,
@@ -246,10 +252,18 @@ export function buildEventPayload(db, event, options = {}) {
       format,
       handicapAllowance: currentRound.handicap_allowance ?? format.allowancePercent,
       minDrivesPerPlayer: currentRound.min_drives_per_player ?? format.minDrives ?? 0,
+      status: resolveRoundStatus(currentRound),
+      pairFormat,
     },
     course,
     tee,
-    players,
+    players: allocation.eventPlayers.map((player) => ({
+      ...player,
+      scoreCount: scoreCounts[player.id] || 0,
+    })),
+    roster: allocation.roster,
+    unassignedPlayers: allocation.unassignedPlayers,
+    unassignedMembers: allocation.unassignedMembers,
     groups: groups.map((g) => ({
       ...g,
       thru: scored.groups.find((sg) => sg.groupId === g.id)?.thru
@@ -257,6 +271,22 @@ export function buildEventPayload(db, event, options = {}) {
       locked: scored.groups.find((sg) => sg.groupId === g.id)?.locked || false,
       statusLabel: scored.groups.find((sg) => sg.groupId === g.id)?.statusLabel,
       driveTracker: scored.groups.find((sg) => sg.groupId === g.id)?.driveTracker || [],
+      slots: [0, 1, 2, 3].map((slot) => {
+        const playerId = g.playerIds[slot] || null;
+        const player = playerId ? players.find((item) => item.id === playerId) : null;
+        return {
+          slot,
+          label: pairFormat ? slotLabels[slot] : `Player ${slot + 1}`,
+          pair: pairFormat ? (slot < 2 ? 1 : 2) : null,
+          playerId,
+          name: player?.name || null,
+          isGhost: Boolean(player?.isGhost),
+          playingHandicap: player?.playingHandicap ?? null,
+          courseHandicap: player?.courseHandicap ?? null,
+        };
+      }),
+      pair1: pairFormat ? g.playerIds.slice(0, 2) : null,
+      pair2: pairFormat ? g.playerIds.slice(2, 4) : null,
     })),
     scores: visible.scores,
     teamHoles: visible.teamHoles,

@@ -10,6 +10,7 @@ import {
   SocietySeasonPage,
   SocietyStartRoundPage,
 } from './Society.jsx';
+import FourballBoard from './FourballBoard.jsx';
 import ScoreSymbol from './brand/ScoreSymbol.jsx';
 import {
   IconGroups,
@@ -567,15 +568,45 @@ function JoinPage() {
       <Wordmark />
       <h1 className="screen-title">Join the round</h1>
       <p className="muted">{data.event.name} · {data.event.code}</p>
-      <h2 style={{ fontSize: 20, margin: '8px 0 0' }}>Who are you</h2>
-      {data.players.filter((p) => !p.isGhost).map((p) => (
-        <OptionCard key={p.id} selected={playerId === p.id} title={p.name} desc={`Handicap index ${p.handicapIndex}`} onClick={() => setPlayerId(p.id)} />
-      ))}
-      <h2 style={{ fontSize: 20, margin: '8px 0 0' }}>Fourball</h2>
+      <p className="muted">{data.round.status === 'setup' ? 'Setup · fourballs allocated, scoring starts when the Organiser tees off.' : 'Live · open your fourball and enter scores.'}</p>
+      <h2 style={{ fontSize: 20, margin: '8px 0 0' }}>Fourballs ready to score</h2>
       {data.groups.map((g) => (
-        <OptionCard key={g.id} selected={groupId === g.id} title={g.name} onClick={() => setGroupId(g.id)} />
+        <button
+          type="button"
+          key={g.id}
+          className={`option ${groupId === g.id ? 'selected' : ''}`}
+          onClick={() => setGroupId(g.id)}
+        >
+          <span className="radio" />
+          <span>
+            <strong>{g.name}</strong>
+            <span className="desc">
+              {g.playerIds.map((id) => {
+                const player = data.players.find((item) => item.id === id);
+                return player ? `${player.name}${player.isGhost ? ' (Ghost)' : ''} · Playing ${player.playingHandicap}` : null;
+              }).filter(Boolean).join(' · ') || 'Waiting for players'}
+            </span>
+          </span>
+        </button>
       ))}
-      <button className="btn" disabled={!playerId || !groupId} onClick={confirm}>Go to the first tee</button>
+      {!data.groups.length && <p className="muted">The Organiser is still allocating fourballs.</p>}
+      <h2 style={{ fontSize: 20, margin: '8px 0 0' }}>Who are you</h2>
+      {data.players.filter((p) => !p.isGhost && data.groups.some((group) => group.playerIds.includes(p.id))).map((p) => (
+        <OptionCard
+          key={p.id}
+          selected={playerId === p.id}
+          title={p.name}
+          desc={`Handicap index ${p.handicapIndex} · Playing ${p.playingHandicap}`}
+          onClick={() => {
+            setPlayerId(p.id);
+            const assigned = data.groups.find((group) => group.playerIds.includes(p.id));
+            if (assigned) setGroupId(assigned.id);
+          }}
+        />
+      ))}
+      <button className="btn" disabled={!playerId || !groupId} onClick={confirm}>
+        {data.round.status === 'setup' ? 'Open your fourball' : 'Go to the first tee'}
+      </button>
       <button className="btn ghost" onClick={() => { update({ code: code.toUpperCase() }); navigate(`/e/${code}/organiser`); }}>
         I am the Organiser
       </button>
@@ -669,9 +700,10 @@ function ScorecardPage() {
   const players = group.playerIds.map((id) => data.players.find((p) => p.id === id)).filter(Boolean);
   const groupScore = data.leaderboard.groups.find((g) => g.groupId === group.id)
     || data.leaderboard.groups.find((g) => String(g.groupId).startsWith(group.id));
-  const holeResult = groupScore?.holes?.find((h) => h.hole === hole);
+  const holeResult = data.round.status === 'setup' ? null : groupScore?.holes?.find((h) => h.hole === hole);
 
   const save = async (nextScores, nextDrive = drivePlayerId, teamGross = teamHole?.gross) => {
+    if (data.round.status === 'setup') return;
     const payload = await api.saveScores(code, {
       roundId: data.round.id,
       groupId: group.id,
@@ -719,11 +751,14 @@ function ScorecardPage() {
       </header>
       <div className="page stack">
         <RoundSwitcher data={data} update={update} />
+        {data.round.status === 'setup' && (
+          <div className="banner">This round is still in setup. Your fourball is allocated. Scoring opens when the Organiser starts the round.</div>
+        )}
         {data.event.blackoutAfterHole && hole > data.event.blackoutAfterHole && !data.event.revealed && (
           <div className="banner">Holes after {data.event.blackoutAfterHole} stay on your card. The live board stays locked until the Organiser reveals.</div>
         )}
 
-        {format.requiresDrive && (
+        {format.requiresDrive && data.round.status !== 'setup' && (
           <div className="card stack">
             <strong>Whose drive was used</strong>
             <div className="drive-row">
@@ -759,7 +794,17 @@ function ScorecardPage() {
           </div>
         )}
 
-        {format.family === 'scramble' ? (
+        {data.round.status === 'setup' ? (
+          players.map((player) => (
+            <div key={player.id} className="player-card">
+              <div className="spread">
+                <h3>{player.name}{player.isGhost ? ' · Ghost' : ''}</h3>
+                <span>Playing {player.playingHandicap}</span>
+              </div>
+              <p className="muted">Course handicap {player.courseHandicap}. Scores open when the Organiser starts the round.</p>
+            </div>
+          ))
+        ) : format.family === 'scramble' ? (
           <div className="player-card">
             <div className="spread">
               <h3>{group.name} team score</h3>
@@ -1091,10 +1136,14 @@ function GroupsPage() {
                 {group.statusLabel || `Thru ${group.thru || 0}`}
               </span>
             </div>
+            {data.round.pairFormat && <p className="muted">Pair 1: A and B · Pair 2: C and D</p>}
             <ul>
-              {group.playerIds.map((id) => {
+              {(group.slots || group.playerIds.map((id, slot) => ({ slot, playerId: id }))).map((slot) => {
+                const id = slot.playerId;
+                if (!id) return null;
                 const p = data.players.find((pl) => pl.id === id);
-                return <li key={id}>{p?.name}{p?.isGhost ? ' · Ghost' : ''} · Playing {p?.playingHandicap}</li>;
+                const pairLabel = data.round.pairFormat ? `${['A', 'B', 'C', 'D'][slot.slot]} · ` : '';
+                return <li key={id}>{pairLabel}{p?.name}{p?.isGhost ? ' · Ghost' : ''} · Course {p?.courseHandicap} · Playing {p?.playingHandicap}</li>;
               })}
             </ul>
             {!!group.driveTracker?.length && data.round.format.requiresDrive && data.round.format.minDrives ? (
@@ -1253,6 +1302,7 @@ function OrganiserPage() {
       <div className="page stack">
         <h1 className="screen-title">Organiser</h1>
         <p className="muted">Join code {data.event.code} · {data.event.name}</p>
+        <p className="muted">{data.round.status === 'setup' ? 'Setup · prepare the format and fourballs before the first tee.' : 'Live · amend fourballs if someone drops out.'}</p>
         {!unlocked && (
           <div className="card stack">
             <h3>Enter the Organiser PIN</h3>
@@ -1265,6 +1315,28 @@ function OrganiserPage() {
 
         {unlocked && (
           <>
+            <div className="card stack">
+              <div className="spread">
+                <h3>Round status</h3>
+                <span className="badge">{data.round.status === 'setup' ? 'Setup' : 'Live'}</span>
+              </div>
+              <p className="muted">
+                {data.round.status === 'setup'
+                  ? 'Set the format, course and fourballs now. Players can see their group, and scoring stays closed until you start.'
+                  : 'The round is live. You can still drop, substitute or move players without recreating the round.'}
+              </p>
+              {data.round.status === 'setup' && (
+                <button className="btn" onClick={async () => {
+                  try {
+                    setData(await api.startRound(code, data.round.id));
+                    setMessage('Round started. Players can enter scores.');
+                  } catch (err) {
+                    setMessage(err.message);
+                  }
+                }}>Start the round</button>
+              )}
+            </div>
+
             <div className="card stack">
               <h3>Weekly format feeder</h3>
               <p className="muted">Type or paste the weekly format in plain English. Check the preview, then apply it.</p>
@@ -1365,6 +1437,8 @@ function OrganiserPage() {
                 }
               }}>Reveal the final board</button>
             </div>
+
+            <FourballBoard code={code} data={data} setData={setData} setMessage={setMessage} />
 
             <div className="card stack">
               <h3>Players and ghosts</h3>

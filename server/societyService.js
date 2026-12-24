@@ -582,8 +582,8 @@ export function createSocietyRound(db, society, body = {}) {
     );
 
     db.prepare(`
-      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on)
-      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on, status)
+      VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'setup')
     `).run(
       roundId,
       eventId,

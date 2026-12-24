@@ -47,6 +47,9 @@ function ensureRoundColumns(db) {
   if (!columns.includes('played_on')) {
     db.exec('ALTER TABLE rounds ADD COLUMN played_on TEXT');
   }
+  if (!columns.includes('status')) {
+    db.exec(`ALTER TABLE rounds ADD COLUMN status TEXT NOT NULL DEFAULT 'live'`);
+  }
 }
 
 function ensureEventColumns(db) {
