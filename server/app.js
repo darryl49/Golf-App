@@ -319,12 +319,16 @@ export function createApp(db) {
   app.get('/api/events/:code', (req, res) => {
     const event = requireEvent(db, req, res);
     if (!event) return;
-    const payload = buildEventPayload(db, event, {
-      roundId: req.query.roundId,
-      viewerGroupId: req.query.groupId || null,
-      organiser: isOrganiser(event, req),
-    });
-    res.json(payload);
+    try {
+      const payload = buildEventPayload(db, event, {
+        roundId: req.query.roundId,
+        viewerGroupId: req.query.groupId || null,
+        organiser: isOrganiser(event, req),
+      });
+      res.json(payload);
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'The Scorecard could not be loaded.' });
+    }
   });
 
   app.get('/api/events/:code/leaderboard', (req, res) => {

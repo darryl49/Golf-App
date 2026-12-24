@@ -45,12 +45,16 @@ export function parseManualPlayingHandicap(value) {
 }
 
 export function loadRoundPlayingOverrides(db, roundId) {
-  const rows = db.prepare(`
-    SELECT player_id AS playerId, manual_playing_handicap AS manualPlayingHandicap
-    FROM round_handicap_overrides
-    WHERE round_id = ?
-  `).all(roundId);
-  return new Map(rows.map((row) => [row.playerId, Number(row.manualPlayingHandicap)]));
+  try {
+    const rows = db.prepare(`
+      SELECT player_id AS playerId, manual_playing_handicap AS manualPlayingHandicap
+      FROM round_handicap_overrides
+      WHERE round_id = ?
+    `).all(roundId);
+    return new Map(rows.map((row) => [row.playerId, Number(row.manualPlayingHandicap)]));
+  } catch {
+    return new Map();
+  }
 }
 
 function latestSocietyEventId(db, societyId) {
