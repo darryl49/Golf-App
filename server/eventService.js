@@ -8,6 +8,7 @@ import {
 import { attachTeamHandicaps, publicLeaderboard, scoreInFourballPairs, scoreRound } from './scoring/engine.js';
 import { applyFormatOverrides, defaultFormat } from './scoring/parser.js';
 import { groupScoreMap, hydrateGroupPairs, isPairFormat, resolveRoundStatus, rosterForEvent } from './groupService.js';
+import { loadRoundPlayingOverrides } from './handicapService.js';
 import { canSelectPairs } from './pairs.js';
 
 function courseFromRow(row) {
@@ -137,6 +138,7 @@ export function hydrateRound(db, event, round) {
   const course = getCourse(db, round.course_id);
   const tee = findTee(course, round.tee_id || defaultTeeId(course));
   const allowance = format.allowancePercent ?? recommendedAllowance(format);
+  const overrides = loadRoundPlayingOverrides(db, round.id);
   const players = loadPlayers(db, event.id).map((player) => {
     const hcps = tee
       ? computePlayerHandicaps({
@@ -147,10 +149,17 @@ export function hydrateRound(db, event, round) {
           allowancePercent: allowance,
         })
       : { courseHandicap: 0, playingHandicap: 0, allowancePercent: allowance };
+    const calculatedPlayingHandicap = hcps.playingHandicap;
+    const manualPlayingHandicap = overrides.has(player.id) ? overrides.get(player.id) : null;
+    const playingHandicap = manualPlayingHandicap != null ? manualPlayingHandicap : calculatedPlayingHandicap;
     return {
       ...player,
       ...hcps,
-      shots: tee ? shotMap(hcps.playingHandicap, tee.holes) : [],
+      calculatedPlayingHandicap,
+      manualPlayingHandicap,
+      playingHandicap,
+      playingHandicapManual: manualPlayingHandicap != null,
+      shots: tee ? shotMap(playingHandicap, tee.holes) : [],
     };
   });
   let groups = loadGroups(db, round.id).map((group) => hydrateGroupPairs(group, format));
@@ -309,6 +318,7 @@ export function buildEventPayload(db, event, options = {}) {
             name: player?.name || null,
             isGhost: Boolean(player?.isGhost),
             playingHandicap: player?.playingHandicap ?? null,
+            playingHandicapManual: Boolean(player?.playingHandicapManual),
             courseHandicap: player?.courseHandicap ?? null,
           };
         }),

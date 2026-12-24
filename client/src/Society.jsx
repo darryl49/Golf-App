@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, loadSession, saveSession } from './api.js';
+import { SocietyIndexEditor } from './HandicapEditor.jsx';
+import { formatHandicapIndex } from './handicapFormat.js';
 import { Wordmark } from './brand/Logo.jsx';
 import {
   IconGroups,
@@ -294,7 +296,10 @@ export function SocietySeasonPage() {
 
 export function SocietyRosterPage() {
   const { code } = useParams();
-  const { data, error } = useSociety(code);
+  const { session } = useSocietySession();
+  const { data, error, setData } = useSociety(code);
+  const [message, setMessage] = useState('');
+  const unlocked = Boolean(session?.societyAdminToken && session?.societyCode === code);
   if (error) return <SocietyShell><div className="page"><p className="error">{error}</p></div></SocietyShell>;
   if (!data) return <SocietyShell><div className="page"><p>Loading roster</p></div></SocietyShell>;
   return (
@@ -302,17 +307,33 @@ export function SocietyRosterPage() {
       <div className="page stack">
         <h1 className="screen-title">Society roster</h1>
         <p className="muted">{data.society.name} · Join code {data.society.code}</p>
-        <p className="muted">{data.members.length} player{data.members.length === 1 ? '' : 's'} · Handicap Index can be edited in Admin.</p>
+        <p className="muted">{data.members.length} player{data.members.length === 1 ? '' : 's'}.</p>
+        <p className="muted">
+          {unlocked
+            ? 'Edit a Handicap Index here. The latest round and any round still in setup pick up the new index. Earlier rounds keep their original index.'
+            : 'Unlock Society admin to edit a Handicap Index on this roster. On the course, open the round Handicap tab to amend an index straight away.'}
+        </p>
         <p className="muted">Players stay on this roster and in the season history unless the Admin removes them.</p>
         {data.members.map((member) => (
-          <div className="card spread" key={member.id}>
+          <div className="card stack" key={member.id}>
             <div>
               <strong>{member.name}</strong>
-              <div className="muted">Index {member.handicapIndex}{member.gender ? ` · ${member.gender}` : ''}</div>
+              <div className="muted">Index {formatHandicapIndex(member.handicapIndex)}{member.gender ? ` · ${member.gender}` : ''}</div>
             </div>
+            {unlocked && (
+              <SocietyIndexEditor
+                member={member}
+                onSave={async (handicapIndex) => {
+                  setData(await api.updateMember(code, member.id, { handicapIndex }));
+                  setMessage(`${member.name} Handicap Index updated.`);
+                }}
+              />
+            )}
           </div>
         ))}
         {!data.members.length && <p className="muted">No players on the roster yet.</p>}
+        {message && <p className="success">{message}</p>}
+        {!unlocked && <Link to={`/s/${code}/admin`} className="btn ghost" style={{ textDecoration: 'none', display: 'grid', placeItems: 'center' }}>Unlock Society admin</Link>}
         <Link to={`/s/${code}/season`} className="btn" style={{ textDecoration: 'none', display: 'grid', placeItems: 'center' }}>View season standings</Link>
       </div>
     </SocietyShell>
@@ -350,8 +371,6 @@ export function SocietyAdminPage() {
   const [pin, setPin] = useState('');
   const [message, setMessage] = useState('');
   const [memberForm, setMemberForm] = useState({ name: '', handicapIndex: 18, gender: '', defaultTee: '' });
-  const [editing, setEditing] = useState(null);
-  const [editIndex, setEditIndex] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(null);
   const unlocked = Boolean(session?.societyAdminToken && session?.societyCode === code);
 
@@ -422,24 +441,17 @@ export function SocietyAdminPage() {
                   <div className="spread">
                     <div>
                       <strong>{member.name}</strong>
-                      <div className="muted">Index {member.handicapIndex}</div>
+                      <div className="muted">Index {formatHandicapIndex(member.handicapIndex)}</div>
                     </div>
                   </div>
-                  {editing === member.id ? (
-                    <div className="row">
-                      <input type="number" step="0.1" value={editIndex} onChange={(e) => setEditIndex(e.target.value)} />
-                      <button className="btn" style={{ minHeight: 48 }} onClick={async () => {
-                        setData(await api.updateMember(code, member.id, { handicapIndex: Number(editIndex) }));
-                        setEditing(null);
-                        setMessage('Handicap updated. Past rounds keep their original index.');
-                      }}>Save index</button>
-                    </div>
-                  ) : (
-                    <div className="row">
-                      <button className="btn ghost" onClick={() => { setEditing(member.id); setEditIndex(member.handicapIndex); }}>Update handicap</button>
-                      <button className="btn ghost" onClick={() => setConfirmRemove(member)}>Remove</button>
-                    </div>
-                  )}
+                  <SocietyIndexEditor
+                    member={member}
+                    onSave={async (handicapIndex) => {
+                      setData(await api.updateMember(code, member.id, { handicapIndex }));
+                      setMessage('Handicap Index updated. The latest round and setup rounds use the new index. Earlier rounds keep their original index.');
+                    }}
+                  />
+                  <button className="btn ghost" onClick={() => setConfirmRemove(member)}>Remove</button>
                   {confirmRemove?.id === member.id && (
                     <div className="stack">
                       <p>Remove {member.name} from the society roster? Their past round scores stay on the old cards.</p>
@@ -526,7 +538,7 @@ export function SocietyStartRoundPage() {
             key={member.id}
             selected={selected.includes(member.id)}
             title={member.name}
-            desc={`Handicap index ${member.handicapIndex}`}
+            desc={`Handicap index ${formatHandicapIndex(member.handicapIndex)}`}
             onClick={() => toggle(member.id)}
           />
         ))}

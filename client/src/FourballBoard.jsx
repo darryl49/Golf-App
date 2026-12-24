@@ -10,6 +10,7 @@ import {
   substituteCandidates,
   waitingRosterMembers,
 } from './rosterFilter.js';
+import { playingHandicapLabel } from './handicapFormat.js';
 import PairPicker from './PairPicker.jsx';
 
 function playerLabel(player) {
@@ -342,7 +343,7 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
             onClick={() => pickFromList({ ...player, playerId: player.id, kind: 'player', id: player.id })}
           >
             <strong>{player.name}{player.isGhost ? ' · Ghost' : ''}</strong>
-            <span className="desc">Index {player.handicapIndex} · Course {player.courseHandicap} · Playing {player.playingHandicap}</span>
+            <span className="desc">Index {player.handicapIndex} · Course {player.courseHandicap} · {playingHandicapLabel(player)}</span>
           </button>
         ))}
         {!!tripPlayers.length && <p className="muted">Guests and trip players stay on this round until you place them.</p>}
@@ -457,7 +458,7 @@ export default function FourballBoard({ code, data, setData, setMessage }) {
                   </strong>
                   {player && (
                     <span className="desc">
-                      Course {player.courseHandicap} · Playing {player.playingHandicap}
+                      Course {player.courseHandicap} · {playingHandicapLabel(player)}
                       {player.scoreCount ? ` · ${player.scoreCount} scores` : ''}
                     </span>
                   )}

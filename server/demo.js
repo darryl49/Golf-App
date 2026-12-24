@@ -57,6 +57,7 @@ export function createDemoTrip(db) {
   if (existing) {
     db.prepare('DELETE FROM scores WHERE round_id IN (SELECT id FROM rounds WHERE event_id = ?)').run(existing.id);
     db.prepare('DELETE FROM team_holes WHERE round_id IN (SELECT id FROM rounds WHERE event_id = ?)').run(existing.id);
+    db.prepare('DELETE FROM round_handicap_overrides WHERE round_id IN (SELECT id FROM rounds WHERE event_id = ?)').run(existing.id);
     db.prepare('DELETE FROM groups WHERE round_id IN (SELECT id FROM rounds WHERE event_id = ?)').run(existing.id);
     db.prepare('DELETE FROM rounds WHERE event_id = ?').run(existing.id);
     db.prepare('DELETE FROM players WHERE event_id = ?').run(existing.id);

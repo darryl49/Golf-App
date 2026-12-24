@@ -1,6 +1,7 @@
 import { defaultTeeId, findTee } from './data/courses.js';
 import { parseJson } from './db.js';
 import { getCourse, getEventByCode, hydrateRound, scoreEventRound, uniqueJoinCode } from './eventService.js';
+import { parseHandicapIndex, syncMemberHandicapToOpenRounds } from './handicapService.js';
 import { id, organiserPin, token } from './ids.js';
 import { shotsOnHole, stablefordPoints, netScore } from './scoring/handicap.js';
 import { defaultFormat, formatFromRequest, roundOrganiserFields } from './scoring/parser.js';
@@ -557,7 +558,7 @@ export function addSocietyMember(db, society, body = {}) {
     memberId,
     society.id,
     String(body.name || 'Player').trim() || 'Player',
-    Number(body.handicapIndex ?? 18),
+    parseHandicapIndex(body.handicapIndex ?? 18),
     body.gender ? String(body.gender) : null,
     body.defaultTee ? String(body.defaultTee) : null,
     now,
@@ -568,17 +569,24 @@ export function addSocietyMember(db, society, body = {}) {
 export function updateSocietyMember(db, society, memberId, body = {}) {
   const current = db.prepare('SELECT * FROM society_members WHERE id = ? AND society_id = ?').get(memberId, society.id);
   if (!current || current.removed_at) return null;
-  db.prepare(`
-    UPDATE society_members
-    SET name = ?, handicap_index = ?, gender = ?, default_tee = ?
-    WHERE id = ?
-  `).run(
-    body.name != null ? String(body.name).trim() : current.name,
-    body.handicapIndex != null ? Number(body.handicapIndex) : current.handicap_index,
-    body.gender !== undefined ? (body.gender ? String(body.gender) : null) : current.gender,
-    body.defaultTee !== undefined ? (body.defaultTee ? String(body.defaultTee) : null) : current.default_tee,
-    current.id,
-  );
+  const handicapIndex = body.handicapIndex != null ? parseHandicapIndex(body.handicapIndex) : current.handicap_index;
+  const tx = db.transaction(() => {
+    db.prepare(`
+      UPDATE society_members
+      SET name = ?, handicap_index = ?, gender = ?, default_tee = ?
+      WHERE id = ?
+    `).run(
+      body.name != null ? String(body.name).trim() : current.name,
+      handicapIndex,
+      body.gender !== undefined ? (body.gender ? String(body.gender) : null) : current.gender,
+      body.defaultTee !== undefined ? (body.defaultTee ? String(body.defaultTee) : null) : current.default_tee,
+      current.id,
+    );
+    if (body.handicapIndex != null) {
+      syncMemberHandicapToOpenRounds(db, society.id, current.id, handicapIndex);
+    }
+  });
+  tx();
   return getSocietyMember(db, society.id, memberId);
 }
 

@@ -337,15 +337,24 @@ test('updating a handicap does not rewrite past round indexes', async () => {
   await withServer(async ({ db }) => {
     const created = createSociety(db, { name: 'Handicap Society', pin: '2468' });
     const member = addSocietyMember(db, created.society, { name: 'Priya Shah', handicapIndex: 12.4 });
-    const round = createSocietyRound(db, created.society, {
+    const first = createSocietyRound(db, created.society, {
       courseId: 'secret-valley',
       formatText: 'Singles Stableford, 95% handicap',
       playedOn: '2026-05-03',
       memberIds: [member.id],
     });
+    db.prepare(`UPDATE rounds SET status = 'live' WHERE id = ?`).run(first.roundId);
+    const latest = createSocietyRound(db, created.society, {
+      courseId: 'secret-valley',
+      formatText: 'Singles Stableford, 95% handicap',
+      playedOn: '2026-05-10',
+      memberIds: [member.id],
+    });
     updateSocietyMember(db, created.society, member.id, { handicapIndex: 10.1 });
-    const past = db.prepare('SELECT handicap_index FROM players WHERE event_id = ?').get(round.event.id);
+    const past = db.prepare('SELECT handicap_index FROM players WHERE event_id = ?').get(first.event.id);
+    const current = db.prepare('SELECT handicap_index FROM players WHERE event_id = ?').get(latest.event.id);
     assert.equal(past.handicap_index, 12.4);
+    assert.equal(current.handicap_index, 10.1);
     assert.equal(listSocietyMembers(db, created.society.id)[0].handicapIndex, 10.1);
   });
 });
