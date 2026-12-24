@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, loadSession, saveSession } from './api.js';
 import { SocietyIndexEditor } from './HandicapEditor.jsx';
 import { formatHandicapIndex } from './handicapFormat.js';
+import TeePicker from './TeePicker.jsx';
+import { defaultTeeId } from './teeFormat.js';
 import { Wordmark } from './brand/Logo.jsx';
 import {
   IconGroups,
@@ -486,6 +488,7 @@ export function SocietyStartRoundPage() {
   const [form, setForm] = useState({
     name: '',
     courseId: 'secret-valley',
+    teeId: 'yellow-men',
     formatText: 'Singles Stableford, 95% handicap',
     playedOn: new Date().toISOString().slice(0, 10),
   });
@@ -550,12 +553,24 @@ export function SocietyStartRoundPage() {
             <input type="date" value={form.playedOn} onChange={(e) => setForm({ ...form, playedOn: e.target.value })} />
           </label>
           <label className="field">Course
-            <select value={form.courseId} onChange={(e) => setForm({ ...form, courseId: e.target.value })}>
+            <select
+              value={form.courseId}
+              onChange={(e) => {
+                const courseId = e.target.value;
+                const course = courses.find((item) => item.id === courseId);
+                setForm({ ...form, courseId, teeId: defaultTeeId(course) });
+              }}
+            >
               {courses.map((course) => (
                 <option key={course.id} value={course.id}>{course.name}</option>
               ))}
             </select>
           </label>
+          <TeePicker
+            tees={courses.find((course) => course.id === form.courseId)?.tees || []}
+            value={form.teeId || defaultTeeId(courses.find((course) => course.id === form.courseId))}
+            onChange={(teeId) => setForm({ ...form, teeId })}
+          />
           <label className="field">Format
             <input value={form.formatText} onChange={(e) => setForm({ ...form, formatText: e.target.value })} />
           </label>

@@ -308,3 +308,21 @@ export function findTee(course, teeId) {
 
   return normalizeTee(tees[0]);
 }
+
+export function teeShortName(tee) {
+  if (!tee) return '';
+  const name = String(tee.name || tee.id || '').trim();
+  return name.replace(/\s*\/\s*(Championship|Medal|Forward)$/i, '').trim() || name;
+}
+
+export function formatTeeSummary(tee) {
+  if (!tee) return '';
+  return `${teeShortName(tee)} · Slope ${tee.slopeRating} · CR ${tee.courseRating} · Par ${tee.par}`;
+}
+
+export function formatCourseTeeBanner(course, tee) {
+  if (!course && !tee) return '';
+  if (!tee) return course?.name || '';
+  if (!course) return formatTeeSummary(tee);
+  return `${course.name} · ${formatTeeSummary(tee)}`;
+}

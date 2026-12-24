@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { loadSession } from './api.js';
 import { IconMinus, IconPlus } from './brand/Icons.jsx';
 import { formatHandicapIndex, playingHandicapLabel } from './handicapFormat.js';
+import { playerTeeBadge, teeShortName } from './teeFormat.js';
+import TeePicker from './TeePicker.jsx';
 
 function stepIndex(value, delta) {
   const raw = String(value ?? '').trim().replace(',', '.');
@@ -26,6 +28,8 @@ export default function HandicapEditor({
   setData,
   setMessage,
   showPlayingOverride = true,
+  courseTees = [],
+  roundTee = null,
 }) {
   const [open, setOpen] = useState(false);
   const [indexValue, setIndexValue] = useState(formatHandicapIndex(player.handicapIndex));
@@ -34,6 +38,7 @@ export default function HandicapEditor({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const selectedTeeId = player.teeOverride ? player.teeId : 'round';
 
   useEffect(() => {
     if (open) return;
@@ -76,6 +81,27 @@ export default function HandicapEditor({
     }
   };
 
+  const saveTee = async (teeId) => {
+    setBusy(true);
+    setError('');
+    try {
+      const payload = await api.updatePlayerTee(code, roundId, player.id, teeId === 'round'
+        ? { useRoundTee: true, groupId: loadSession()?.groupId || null }
+        : { teeId, groupId: loadSession()?.groupId || null });
+      setData(payload);
+      const next = payload.players.find((item) => item.id === player.id);
+      setMessage?.(
+        teeId === 'round'
+          ? `${player.name} is back on the round tee. Scores recalculated.`
+          : `${player.name} switched to ${next?.teeName || 'a different'} tee. Scores recalculated.`,
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const resetPlaying = async () => {
     setBusy(true);
     setError('');
@@ -103,8 +129,14 @@ export default function HandicapEditor({
           <div className="muted">
             Index {formatHandicapIndex(player.handicapIndex)} · Course {player.courseHandicap} · {playingHandicapLabel(player)}
           </div>
+          {player.teeSummary && (
+            <div className="muted">{player.teeOverride ? playerTeeBadge(player) : player.teeSummary}</div>
+          )}
         </div>
-        {player.playingHandicapManual && <span className="badge lock">Manual · {player.playingHandicap}</span>}
+        <div className="stack" style={{ alignItems: 'flex-end' }}>
+          {player.playingHandicapManual && <span className="badge lock">Manual · {player.playingHandicap}</span>}
+          {player.teeOverride && <span className="badge">{playerTeeBadge(player)}</span>}
+        </div>
       </div>
       <button
         type="button"
@@ -134,6 +166,33 @@ export default function HandicapEditor({
             </div>
           </label>
           <button type="button" className="btn" disabled={busy} onClick={saveIndex}>Save Handicap Index</button>
+
+          {!!courseTees.length && (
+            <>
+              <p className="muted">
+                Round tee {roundTee ? teeShortName(roundTee) : ''}. Pick a different tee if this player is not playing the same markers as the group.
+              </p>
+              <button
+                type="button"
+                className={`option ${selectedTeeId === 'round' ? 'selected' : ''}`}
+                disabled={busy}
+                onClick={() => saveTee('round')}
+              >
+                <span className="radio" />
+                <span>
+                  <strong>Round tee ({roundTee ? teeShortName(roundTee) : 'selected'})</strong>
+                  {roundTee && <span className="desc">Slope {roundTee.slopeRating} · CR {roundTee.courseRating} · Par {roundTee.par}</span>}
+                </span>
+              </button>
+              <TeePicker
+                tees={courseTees}
+                value={player.teeOverride ? player.teeId : ''}
+                disabled={busy}
+                label="Player tee"
+                onChange={(teeId) => saveTee(teeId)}
+              />
+            </>
+          )}
 
           {showPlayingOverride && (
             <>

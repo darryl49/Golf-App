@@ -270,7 +270,7 @@ export function playerResultsForRound(db, event, round) {
       stableford = team.total;
       thru = team.thru || thru;
     } else {
-      const own = individualStableford(player, holes, hydrated.scores);
+      const own = individualStableford(player, player.holes?.length ? player.holes : holes, hydrated.scores);
       stableford = own.total;
       thru = own.thru || thru;
     }

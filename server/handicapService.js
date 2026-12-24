@@ -57,6 +57,19 @@ export function loadRoundPlayingOverrides(db, roundId) {
   }
 }
 
+export function loadRoundPlayerTees(db, roundId) {
+  try {
+    const rows = db.prepare(`
+      SELECT player_id AS playerId, tee_id AS teeId
+      FROM round_player_tees
+      WHERE round_id = ?
+    `).all(roundId);
+    return new Map(rows.map((row) => [row.playerId, row.teeId]));
+  } catch {
+    return new Map();
+  }
+}
+
 function latestSocietyEventId(db, societyId) {
   return db.prepare(`
     SELECT id FROM events
@@ -121,4 +134,46 @@ export function setRoundPlayingHandicapOverride(db, event, roundId, playerId, ma
       updated_at = excluded.updated_at
   `).run(round.id, player.id, strokes, new Date().toISOString());
   return strokes;
+}
+
+export function setRoundPlayerTee(db, event, roundId, playerId, teeId, { course, roundTeeId } = {}) {
+  const round = db.prepare('SELECT * FROM rounds WHERE id = ? AND event_id = ?').get(roundId, event.id);
+  if (!round) throw httpError('Round not found.', 404);
+  const player = db.prepare('SELECT * FROM players WHERE id = ? AND event_id = ?').get(playerId, event.id);
+  if (!player) throw httpError('Player not found.', 404);
+
+  const clear = teeId == null || teeId === '' || teeId === 'round';
+  if (clear) {
+    db.prepare('DELETE FROM round_player_tees WHERE round_id = ? AND player_id = ?').run(round.id, player.id);
+    return null;
+  }
+
+  const resolved = course ? (course.tees || []).find((item) => item.id === teeId) : null;
+  if (course && !resolved) {
+    throw httpError('Pick a tee that belongs to this course.');
+  }
+  const resolvedId = resolved?.id || String(teeId);
+  if (roundTeeId && resolvedId === roundTeeId) {
+    db.prepare('DELETE FROM round_player_tees WHERE round_id = ? AND player_id = ?').run(round.id, player.id);
+    return null;
+  }
+
+  db.prepare(`
+    INSERT INTO round_player_tees (round_id, player_id, tee_id, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(round_id, player_id) DO UPDATE SET
+      tee_id = excluded.tee_id,
+      updated_at = excluded.updated_at
+  `).run(round.id, player.id, resolvedId, new Date().toISOString());
+  return resolvedId;
+}
+
+export function clearInvalidRoundPlayerTees(db, roundId, course) {
+  const overrides = loadRoundPlayerTees(db, roundId);
+  const validIds = new Set((course?.tees || []).map((tee) => tee.id));
+  for (const [playerId, teeId] of overrides.entries()) {
+    if (!validIds.has(teeId)) {
+      db.prepare('DELETE FROM round_player_tees WHERE round_id = ? AND player_id = ?').run(roundId, playerId);
+    }
+  }
 }

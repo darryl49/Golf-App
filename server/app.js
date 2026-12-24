@@ -39,7 +39,9 @@ import { defaultFormat, formatFromRequest, QUICK_FORMATS, roundOrganiserFields }
 import { publicLeaderboard } from './scoring/engine.js';
 import { applyFourballAction, applyPairAction, resolveRoundStatus } from './groupService.js';
 import {
+  clearInvalidRoundPlayerTees,
   parseHandicapIndex,
+  setRoundPlayerTee,
   setRoundPlayingHandicapOverride,
   updatePlayerHandicapIndex,
 } from './handicapService.js';
@@ -365,6 +367,7 @@ export function createApp(db) {
       course: payload.course,
       tee: payload.tee,
       format: payload.round.format,
+      courseTeeBanner: payload.courseTeeBanner,
       players: payload.players.map((p) => ({
         id: p.id,
         name: p.name,
@@ -377,6 +380,13 @@ export function createApp(db) {
         allowancePercent: p.allowancePercent,
         isGhost: p.isGhost,
         shots: p.shots,
+        teeId: p.teeId,
+        teeName: p.teeName,
+        teeSummary: p.teeSummary,
+        teeOverride: Boolean(p.teeOverride),
+        slopeRating: p.slopeRating,
+        courseRating: p.courseRating,
+        teePar: p.teePar,
       })),
       groups: payload.groups,
     });
@@ -527,6 +537,7 @@ export function createApp(db) {
       const teeId = findTee(course, requestedTeeId)?.id || defaultTeeId(course);
       db.prepare('UPDATE rounds SET course_id = ?, tee_id = ? WHERE id = ?')
         .run(courseId, teeId, roundId);
+      if (req.body.courseId) clearInvalidRoundPlayerTees(db, roundId, course);
     }
     if (req.body?.name) {
       db.prepare('UPDATE events SET name = ? WHERE id = ?').run(String(req.body.name), event.id);
@@ -603,6 +614,64 @@ export function createApp(db) {
       }));
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message || 'Could not update that Handicap Index.' });
+    }
+  });
+
+  app.put('/api/events/:code/rounds/:roundId/tee', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    try {
+      const round = getRound(db, req.params.roundId);
+      if (!round || round.event_id !== event.id) {
+        res.status(404).json({ error: 'Round not found.' });
+        return;
+      }
+      const course = getCourse(db, req.body?.courseId || round.course_id);
+      if (!course) {
+        res.status(400).json({ error: 'Pick a course before choosing a tee.' });
+        return;
+      }
+      const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
+      db.prepare('UPDATE rounds SET course_id = ?, tee_id = ? WHERE id = ?')
+        .run(course.id, teeId, round.id);
+      if (req.body?.courseId) clearInvalidRoundPlayerTees(db, round.id, course);
+      res.json(buildEventPayload(db, getEventByCode(db, event.code), {
+        roundId: round.id,
+        viewerGroupId: req.body?.groupId || req.query?.groupId || null,
+        organiser: isOrganiser(event, req),
+      }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not change that tee.' });
+    }
+  });
+
+  app.put('/api/events/:code/rounds/:roundId/players/:playerId/tee', (req, res) => {
+    const event = requireEvent(db, req, res);
+    if (!event) return;
+    try {
+      const round = getRound(db, req.params.roundId);
+      if (!round || round.event_id !== event.id) {
+        res.status(404).json({ error: 'Round not found.' });
+        return;
+      }
+      const course = getCourse(db, round.course_id);
+      const tee = findTee(course, round.tee_id || defaultTeeId(course));
+      const clear = req.body?.useRoundTee === true || req.body?.teeId == null || req.body?.teeId === '' || req.body?.teeId === 'round';
+      setRoundPlayerTee(
+        db,
+        event,
+        round.id,
+        req.params.playerId,
+        clear ? null : req.body.teeId,
+        { course, roundTeeId: tee?.id },
+      );
+      res.json(buildEventPayload(db, getEventByCode(db, event.code), {
+        roundId: round.id,
+        viewerGroupId: req.body?.groupId || req.query?.groupId || null,
+        organiser: isOrganiser(event, req),
+      }));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message || 'Could not change that player tee.' });
     }
   });
 

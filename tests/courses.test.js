@@ -25,6 +25,29 @@ function sum(values) {
   return values.reduce((total, value) => total + value, 0);
 }
 
+test('every built-in course has labelled tees with Slope, Course Rating, Par and 18 holes', () => {
+  assert.equal(COURSES.length >= 23, true);
+  assert.equal(COURSES.some((course) => course.id === 'belfry-brabazon'), true);
+  for (const id of PAPHOS_IDS) {
+    assert.equal(COURSES.some((course) => course.id === id), true, `${id} should be seeded`);
+  }
+
+  for (const course of COURSES) {
+    assert.equal(course.tees.length > 0, true, `${course.name} needs tees`);
+    const colours = new Set(course.tees.map((tee) => tee.colour));
+    assert.equal(colours.has('yellow') || colours.has('white') || colours.has('red'), true, `${course.name} needs a named tee colour`);
+    for (const tee of course.tees) {
+      assert.ok(tee.name, `${course.name} tee needs a name`);
+      assert.equal(tee.slopeRating > 0, true, `${course.name} ${tee.name} needs Slope Rating`);
+      assert.equal(tee.courseRating > 0, true, `${course.name} ${tee.name} needs Course Rating`);
+      assert.equal(tee.par > 0, true, `${course.name} ${tee.name} needs Par`);
+      assert.equal(tee.holes.length, 18, `${course.name} ${tee.name} needs 18 holes`);
+      assert.equal(tee.holes.reduce((total, hole) => total + hole.par, 0), tee.par);
+      assert.equal(isPermutationOf1to18(tee.holes.map((hole) => hole.strokeIndex)), true, `${course.name} ${tee.name} stroke indexes`);
+    }
+  }
+});
+
 test('Paphos catalog includes the four verified Cyprus courses', () => {
   const names = {
     'secret-valley': 'Secret Valley Golf Club',
