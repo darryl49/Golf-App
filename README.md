@@ -14,9 +14,9 @@ UK English throughout: Organiser, Fourball, Handicap, Stableford.
 - Demo trip: two rounds, five fourballs, Shambles then Vegas Pairs.
 - Society section: create a society, keep a persistent member roster, and view a full-year Season Leaderboard. Demo society `SOC-2026` (Admin PIN `1357`) is pre-seeded with Paphos rounds across 2025 and 2026.
 - Built-in society: **The Wednesday Fiddle** (`TWF-2026`, Admin PIN `1357`) is upserted on startup with 46 members and the 2026 Order of Merit (Best 15 to count). If that society already exists, startup leaves handicaps, roster edits, removals and played rounds untouched.
-- Pre-round setup: the Organiser can set the format, course, tee, allowance, drives and blackout while the round is still in Setup, allocate players into fourballs from the society roster, trip list or a guest, and start scoring at the first tee. Tee can also be changed later from Organiser or the Handicap tab.
+- Pre-round setup: creating a Society or Home round saves the format, course, tee, allowance, drives and blackout in one pass. Organiser keeps those settings on one Save changes action, and Start the round saves any pending edits automatically. Allocate players into fourballs from the society roster, trip list or a guest, then start scoring at the first tee. Tee can also be changed later from Organiser or the Handicap tab.
 - Fourball amendments: drop, substitute, move or swap players, fill a gap with a Ghost, and keep society roster members even when they leave the round. If scores already exist, the Organiser confirms before a scored player is dropped.
-- Pre-loaded courses include Secret Valley, Elea Estate, Aphrodite Hills and Minthis in Paphos, Cyprus. Built-in courses sync on startup, so a Render deploy adds them without wiping trips or scores.
+- Course pickers currently list the four Cyprus courses only: Secret Valley, Elea Estate, Aphrodite Hills and Minthis. Built-in courses still sync on startup, and existing rounds such as the `PAR-482` demo trip keep their stored course cards.
 
 ## Local development
 

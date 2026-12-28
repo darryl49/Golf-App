@@ -449,6 +449,7 @@ textarea { min-height: 96px; resize: vertical; }
 .pill-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .tee-picker-label { margin: 0; font-weight: 700; font-size: 16px; }
 .tee-option { min-height: 64px; }
+.course-option { min-height: 64px; }
 .course-tee-banner {
   background: var(--white);
   border-radius: 8px;

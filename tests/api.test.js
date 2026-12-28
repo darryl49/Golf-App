@@ -110,14 +110,18 @@ test('course catalog search finds Minthis and the other Paphos courses', async (
   await withServer(async ({ url }) => {
     const all = await fetch(`${url}/api/courses`).then((r) => r.json());
     const ids = all.courses.map((course) => course.id);
+    assert.deepEqual(ids.sort(), ['aphrodite-hills', 'elea-estate', 'minthis', 'secret-valley']);
     for (const id of ['secret-valley', 'elea-estate', 'aphrodite-hills', 'minthis']) {
       assert.equal(ids.includes(id), true);
     }
+    assert.equal(ids.includes('belfry-brabazon'), false);
     const minthis = await fetch(`${url}/api/courses?q=Minthis`).then((r) => r.json());
     assert.equal(minthis.courses.length, 1);
     assert.equal(minthis.courses[0].name, 'Minthis Golf Club (Minthis Hills)');
     const hills = await fetch(`${url}/api/courses?q=Minthis%20Hills`).then((r) => r.json());
     assert.equal(hills.courses[0].id, 'minthis');
+    const stored = await fetch(`${url}/api/courses/belfry-brabazon`).then((r) => r.json());
+    assert.equal(stored.course.id, 'belfry-brabazon');
   });
 });
 

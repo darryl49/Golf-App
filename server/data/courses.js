@@ -39,6 +39,20 @@ const PAR_71_A = [4, 4, 3, 4, 5, 4, 3, 4, 4, 4, 4, 3, 5, 4, 4, 3, 5, 4];
 const PAR_72_B = [4, 5, 3, 4, 4, 4, 3, 5, 4, 4, 4, 3, 5, 4, 4, 3, 4, 5];
 const PAR_70 = [4, 4, 3, 4, 4, 5, 3, 4, 4, 4, 3, 4, 5, 4, 4, 3, 4, 4];
 
+export const CYPRUS_COURSE_IDS = ['secret-valley', 'elea-estate', 'aphrodite-hills', 'minthis'];
+export const DEFAULT_SELECTABLE_COURSE_ID = 'secret-valley';
+
+export function isCyprusCourse(course) {
+  if (!course) return false;
+  if (CYPRUS_COURSE_IDS.includes(course.id)) return true;
+  const haystack = `${course.country || ''} ${course.location || ''}`.toLowerCase();
+  return haystack.includes('cyprus');
+}
+
+export function isSelectableCourse(course) {
+  return CYPRUS_COURSE_IDS.includes(course?.id);
+}
+
 export const COURSES = [
   {
     id: 'sunningdale-old',
