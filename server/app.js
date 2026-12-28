@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { COURSES, defaultTeeId, findTee } from './data/courses.js';
+import { DEFAULT_SELECTABLE_COURSE_ID, defaultTeeId, findTee } from './data/courses.js';
 import { createDemoTrip, DEMO_CODE, DEMO_PIN, ensureDemoTrip } from './demo.js';
 import { createDemoSociety, DEMO_SOCIETY_CODE, DEMO_SOCIETY_PIN, ensureDemoSociety } from './societyDemo.js';
 import {
@@ -25,11 +25,13 @@ import {
   updateSocietyMember,
 } from './societyService.js';
 import {
+  applyRoundSetup,
   buildEventPayload,
   getCourse,
   getEventByCode,
   getRound,
   listCourses,
+  listSelectableCourses,
   scoreEventRound,
   persistRoundFormat,
   uniqueJoinCode,
@@ -47,6 +49,12 @@ import {
 } from './handicapService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function blackoutFromBody(value, fallback = 15) {
+  if (value === undefined) return fallback;
+  if (value === null || value === 'off' || value === '') return null;
+  return Number(value);
+}
 
 function requireEvent(db, req, res) {
   const event = getEventByCode(db, req.params.code);
@@ -97,7 +105,20 @@ export function createApp(db) {
   });
 
   app.get('/api/courses', (req, res) => {
-    res.json({ courses: listCourses(db, req.query?.q || '') });
+    const includeAll = req.query?.all === '1' || req.query?.selectable === '0';
+    const courses = includeAll
+      ? listCourses(db, req.query?.q || '')
+      : listSelectableCourses(db, req.query?.q || '');
+    res.json({ courses });
+  });
+
+  app.get('/api/courses/:courseId', (req, res) => {
+    const course = getCourse(db, req.params.courseId);
+    if (!course) {
+      res.status(404).json({ error: 'Course not found.' });
+      return;
+    }
+    res.json({ course });
   });
 
   app.get('/api/formats/quick', (_req, res) => {
@@ -272,7 +293,7 @@ export function createApp(db) {
     const name = String(req.body?.name || 'Society Day').trim();
     const kind = req.body?.kind === 'trip' ? 'trip' : 'day';
     const pin = String(req.body?.pin || organiserPin());
-    const courseId = req.body?.courseId || COURSES[0].id;
+    const courseId = req.body?.courseId || DEFAULT_SELECTABLE_COURSE_ID;
     const course = getCourse(db, courseId);
     const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
     const format = req.body?.formatText || req.body?.format || req.body?.handicapAllowance != null || req.body?.minDrivesPerPlayer != null
@@ -288,7 +309,7 @@ export function createApp(db) {
     db.prepare(`
       INSERT INTO events (id, code, name, kind, organiser_pin, organiser_token, blackout_after_hole, revealed, current_round_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-    `).run(eventId, code, name, kind, pin, organiserToken, req.body?.blackoutAfterHole ?? 15, roundId, now);
+    `).run(eventId, code, name, kind, pin, organiserToken, blackoutFromBody(req.body?.blackoutAfterHole), roundId, now);
 
     db.prepare(`
       INSERT INTO rounds (id, event_id, name, round_number, course_id, tee_id, format_json, format_text, handicap_allowance, min_drives_per_player, played_on, status)
@@ -518,31 +539,7 @@ export function createApp(db) {
     const event = requireEvent(db, req, res);
     if (!event) return;
     if (!requireOrganiser(event, req, res)) return;
-    const roundId = req.body?.roundId || event.current_round_id;
-
-    if (req.body?.blackoutAfterHole !== undefined) {
-      const value = req.body.blackoutAfterHole === null || req.body.blackoutAfterHole === 'off'
-        ? null
-        : Number(req.body.blackoutAfterHole);
-      db.prepare('UPDATE events SET blackout_after_hole = ?, revealed = 0 WHERE id = ?').run(value, event.id);
-    }
-    if (req.body?.currentRoundId) {
-      db.prepare('UPDATE events SET current_round_id = ? WHERE id = ?').run(req.body.currentRoundId, event.id);
-    }
-    if (req.body?.courseId || req.body?.teeId) {
-      const round = getRound(db, roundId);
-      const courseId = req.body.courseId || round.course_id;
-      const course = getCourse(db, courseId);
-      const requestedTeeId = req.body.teeId || (req.body.courseId ? defaultTeeId(course) : round.tee_id);
-      const teeId = findTee(course, requestedTeeId)?.id || defaultTeeId(course);
-      db.prepare('UPDATE rounds SET course_id = ?, tee_id = ? WHERE id = ?')
-        .run(courseId, teeId, roundId);
-      if (req.body.courseId) clearInvalidRoundPlayerTees(db, roundId, course);
-    }
-    if (req.body?.name) {
-      db.prepare('UPDATE events SET name = ? WHERE id = ?').run(String(req.body.name), event.id);
-    }
-
+    const roundId = applyRoundSetup(db, event, { ...(req.body || {}), roundId: req.body?.roundId || event.current_round_id });
     const fresh = getEventByCode(db, event.code);
     res.json(buildEventPayload(db, fresh, { roundId, organiser: true }));
   });
@@ -797,7 +794,8 @@ export function createApp(db) {
     if (!event) return;
     if (!requireOrganiser(event, req, res)) return;
     try {
-      applyFourballAction(db, event, { action: 'start', roundId: req.params.roundId });
+      applyRoundSetup(db, event, { ...(req.body || {}), roundId: req.params.roundId });
+      applyFourballAction(db, getEventByCode(db, event.code), { action: 'start', roundId: req.params.roundId });
       res.json(buildEventPayload(db, getEventByCode(db, event.code), { roundId: req.params.roundId, organiser: true }));
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message || 'Could not start the round.' });
@@ -823,7 +821,7 @@ export function createApp(db) {
       : defaultFormat();
     const organiserFields = roundOrganiserFields(format);
     const roundId = id('rnd_');
-    const courseId = req.body?.courseId || 'belfry-brabazon';
+    const courseId = req.body?.courseId || DEFAULT_SELECTABLE_COURSE_ID;
     const course = getCourse(db, courseId);
     const teeId = findTee(course, req.body?.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
     db.prepare(`

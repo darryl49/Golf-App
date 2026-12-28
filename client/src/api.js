@@ -1,14 +1,18 @@
+import { mergeUnlocksIntoSession, persistSessionUnlocks } from './unlockStore.js';
+
 const SESSION_KEY = 'foremat.session';
 
 export function loadSession() {
   try {
-    return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    const stored = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return mergeUnlocksIntoSession(stored);
   } catch {
-    return null;
+    return mergeUnlocksIntoSession(null);
   }
 }
 
 export function saveSession(session) {
+  persistSessionUnlocks(session);
   localStorage.setItem(SESSION_KEY, JSON.stringify(session));
 }
 
@@ -41,6 +45,7 @@ async function request(path, options = {}) {
 export const api = {
   health: () => request('/api/health'),
   courses: () => request('/api/courses'),
+  course: (courseId) => request(`/api/courses/${courseId}`),
   quickFormats: () => request('/api/formats/quick'),
   parseFormat: (text, overrides = {}) => request('/api/formats/parse', { method: 'POST', body: JSON.stringify({ text, ...overrides }) }),
   demo: () => request('/api/demo', { method: 'POST' }),
@@ -82,7 +87,7 @@ export const api = {
     }
     return data;
   },
-  startRound: (code, roundId) => request(`/api/events/${code}/rounds/${roundId}/start`, { method: 'POST', body: JSON.stringify({ roundId }) }),
+  startRound: (code, roundId, body = {}) => request(`/api/events/${code}/rounds/${roundId}/start`, { method: 'POST', body: JSON.stringify({ roundId, ...body }) }),
   reveal: (code, pin) => request(`/api/events/${code}/reveal`, { method: 'POST', body: JSON.stringify({ pin }) }),
   addRound: (code, body) => request(`/api/events/${code}/rounds`, { method: 'POST', body: JSON.stringify(body) }),
   saveCourse: (body) => request('/api/courses', { method: 'POST', body: JSON.stringify(body) }),

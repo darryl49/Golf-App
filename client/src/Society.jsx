@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, loadSession, saveSession } from './api.js';
+import CoursePicker from './CoursePicker.jsx';
+import {
+  DEFAULT_COURSE_ID,
+  FORMAT_CARDS,
+  formatPayload,
+  needsDriveControl,
+  syncFormatText,
+} from './formatSetup.js';
+import FormatRuleControls from './FormatRuleControls.jsx';
 import { SocietyIndexEditor } from './HandicapEditor.jsx';
 import { formatHandicapIndex } from './handicapFormat.js';
 import TeePicker from './TeePicker.jsx';
 import { defaultTeeId } from './teeFormat.js';
+import { rememberOrganiserUnlock, rememberSocietyUnlock, societyUnlockFor } from './unlockStore.js';
+
 import { Wordmark } from './brand/Logo.jsx';
 import {
   IconGroups,
@@ -89,6 +100,7 @@ export function CreateSocietyPage() {
         scoringRule: form.scoringRule,
         bestN: form.scoringRule === 'best_n' ? Number(form.bestN) || 6 : undefined,
       });
+      rememberSocietyUnlock(created.code, { token: created.organiserToken, pin: created.pin });
       update({
         societyCode: created.code,
         societyAdminToken: created.organiserToken,
@@ -301,7 +313,10 @@ export function SocietyRosterPage() {
   const { session } = useSocietySession();
   const { data, error, setData } = useSociety(code);
   const [message, setMessage] = useState('');
-  const unlocked = Boolean(session?.societyAdminToken && session?.societyCode === code);
+  const unlocked = Boolean(
+    (session?.societyAdminToken && session?.societyCode === code)
+    || societyUnlockFor(code)?.token,
+  );
   if (error) return <SocietyShell><div className="page"><p className="error">{error}</p></div></SocietyShell>;
   if (!data) return <SocietyShell><div className="page"><p>Loading roster</p></div></SocietyShell>;
   return (
@@ -374,12 +389,27 @@ export function SocietyAdminPage() {
   const [message, setMessage] = useState('');
   const [memberForm, setMemberForm] = useState({ name: '', handicapIndex: 18, gender: '', defaultTee: '' });
   const [confirmRemove, setConfirmRemove] = useState(null);
-  const unlocked = Boolean(session?.societyAdminToken && session?.societyCode === code);
+  const remembered = societyUnlockFor(code);
+  const unlocked = Boolean(
+    (session?.societyAdminToken && session?.societyCode === code)
+    || remembered?.token,
+  );
+
+  useEffect(() => {
+    if (remembered?.token && !(session?.societyAdminToken && session?.societyCode === code)) {
+      update({
+        societyCode: code,
+        societyAdminToken: remembered.token,
+        demoSocietyPin: remembered.pin || session?.demoSocietyPin,
+      });
+    }
+  }, [code, remembered?.token]);
 
   const unlock = async () => {
     try {
       const res = await api.unlockSociety(code, pin);
-      update({ societyCode: code, societyAdminToken: res.organiserToken });
+      rememberSocietyUnlock(code, { token: res.organiserToken, pin });
+      update({ societyCode: code, societyAdminToken: res.organiserToken, demoSocietyPin: pin });
       setMessage('Society admin unlocked.');
     } catch (err) {
       setMessage(err.message);
@@ -485,19 +515,49 @@ export function SocietyStartRoundPage() {
   const { data, error } = useSociety(code);
   const [courses, setCourses] = useState([]);
   const [selected, setSelected] = useState([]);
+  const [pin, setPin] = useState('');
   const [form, setForm] = useState({
     name: '',
-    courseId: 'secret-valley',
+    courseId: DEFAULT_COURSE_ID,
     teeId: 'yellow-men',
     formatText: 'Singles Stableford, 95% handicap',
     playedOn: new Date().toISOString().slice(0, 10),
+    blackoutAfterHole: 15,
   });
+  const [preview, setPreview] = useState(null);
+  const [allowance, setAllowance] = useState(95);
+  const [minDrives, setMinDrives] = useState(0);
+  const [scrambleUseTeamSplit, setScrambleUseTeamSplit] = useState(true);
   const [message, setMessage] = useState('');
-  const unlocked = Boolean(session?.societyAdminToken && session?.societyCode === code);
+  const remembered = societyUnlockFor(code);
+  const unlocked = Boolean(
+    (session?.societyAdminToken && session?.societyCode === code)
+    || remembered?.token,
+  );
 
   useEffect(() => {
-    api.courses().then((d) => setCourses(d.courses)).catch(() => {});
+    api.courses().then((d) => {
+      setCourses(d.courses);
+      const course = d.courses.find((item) => item.id === DEFAULT_COURSE_ID) || d.courses[0];
+      if (course) {
+        setForm((current) => ({
+          ...current,
+          courseId: d.courses.some((item) => item.id === current.courseId) ? current.courseId : course.id,
+          teeId: current.teeId || defaultTeeId(course),
+        }));
+      }
+    }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (remembered?.token && !(session?.societyAdminToken && session?.societyCode === code)) {
+      update({
+        societyCode: code,
+        societyAdminToken: remembered.token,
+        demoSocietyPin: remembered.pin || session?.demoSocietyPin,
+      });
+    }
+  }, [code, remembered?.token]);
 
   useEffect(() => {
     if (data?.members?.length && !selected.length) {
@@ -505,10 +565,46 @@ export function SocietyStartRoundPage() {
     }
   }, [data, selected.length]);
 
+  useEffect(() => {
+    if (!form.formatText) return undefined;
+    const t = setTimeout(() => {
+      api.parseFormat(form.formatText).then((d) => {
+        setPreview(d.format);
+        setAllowance(d.format.allowancePercent);
+        setMinDrives(d.format.minDrives ?? 0);
+        setScrambleUseTeamSplit(d.format.family === 'scramble' ? d.format.scrambleUseTeamSplit !== false : true);
+      }).catch(() => {});
+    }, 120);
+    return () => clearTimeout(t);
+  }, [form.formatText]);
+
   const allSelected = useMemo(
     () => data?.members?.length && selected.length === data.members.length,
     [data, selected],
   );
+
+  const applyCreateRules = async (next) => {
+    const family = preview?.family;
+    const nextAllowance = next.allowance ?? allowance;
+    const nextDrives = next.minDrives ?? minDrives;
+    const nextSplit = next.scrambleUseTeamSplit ?? scrambleUseTeamSplit;
+    const synced = syncFormatText(form.formatText, {
+      allowance: nextAllowance,
+      minDrives: nextDrives,
+      scrambleUseTeamSplit: nextSplit,
+      family,
+    });
+    setForm((current) => ({ ...current, formatText: synced }));
+    setAllowance(nextAllowance);
+    setMinDrives(nextDrives);
+    setScrambleUseTeamSplit(nextSplit);
+    const parsed = await api.parseFormat(synced, {
+      handicapAllowance: family === 'scramble' && nextSplit ? undefined : nextAllowance,
+      minDrivesPerPlayer: needsDriveControl(preview) ? nextDrives : undefined,
+      scrambleUseTeamSplit: family === 'scramble' ? nextSplit : undefined,
+    });
+    setPreview(parsed.format);
+  };
 
   if (error) return <SocietyShell><div className="page"><p className="error">{error}</p></div></SocietyShell>;
   if (!data) return <SocietyShell><div className="page"><p>Loading roster</p></div></SocietyShell>;
@@ -517,8 +613,22 @@ export function SocietyStartRoundPage() {
       <SocietyShell>
         <div className="page stack">
           <h1 className="screen-title">Start a round</h1>
-          <p>Unlock society admin first.</p>
-          <Link to={`/s/${code}/admin`}>Go to admin</Link>
+          <div className="card stack">
+            <h3>Enter the Society Admin PIN</h3>
+            {session?.demoSocietyPin && session?.societyCode === code && <p className="muted">Demo PIN {session.demoSocietyPin}</p>}
+            <input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="PIN" />
+            <button className="btn" onClick={async () => {
+              try {
+                const res = await api.unlockSociety(code, pin);
+                rememberSocietyUnlock(code, { token: res.organiserToken, pin });
+                update({ societyCode: code, societyAdminToken: res.organiserToken, demoSocietyPin: pin });
+                setMessage('');
+              } catch (err) {
+                setMessage(err.message);
+              }
+            }}>Unlock</button>
+            {message && <p className="error">{message}</p>}
+          </div>
         </div>
       </SocietyShell>
     );
@@ -552,41 +662,86 @@ export function SocietyStartRoundPage() {
           <label className="field">Date
             <input type="date" value={form.playedOn} onChange={(e) => setForm({ ...form, playedOn: e.target.value })} />
           </label>
-          <label className="field">Course
-            <select
-              value={form.courseId}
-              onChange={(e) => {
-                const courseId = e.target.value;
-                const course = courses.find((item) => item.id === courseId);
-                setForm({ ...form, courseId, teeId: defaultTeeId(course) });
-              }}
-            >
-              {courses.map((course) => (
-                <option key={course.id} value={course.id}>{course.name}</option>
-              ))}
-            </select>
-          </label>
+          <CoursePicker
+            courses={courses}
+            value={form.courseId}
+            onChange={(courseId) => {
+              const course = courses.find((item) => item.id === courseId);
+              setForm({ ...form, courseId, teeId: defaultTeeId(course) });
+            }}
+          />
           <TeePicker
             tees={courses.find((course) => course.id === form.courseId)?.tees || []}
             value={form.teeId || defaultTeeId(courses.find((course) => course.id === form.courseId))}
             onChange={(teeId) => setForm({ ...form, teeId })}
           />
+          <label className="field">Closing-holes blackout
+            <select
+              value={form.blackoutAfterHole ?? 'off'}
+              onChange={(e) => setForm({ ...form, blackoutAfterHole: e.target.value === 'off' ? 'off' : Number(e.target.value) })}
+            >
+              <option value="off">Off</option>
+              {[12, 13, 14, 15, 16].map((n) => <option key={n} value={n}>After hole {n}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="card stack">
+          <h3>Format and allowance</h3>
+          <p className="muted">These settings are saved on the round now, so Organiser does not ask for them again.</p>
+          {FORMAT_CARDS.map((format) => (
+            <OptionCard
+              key={format.id}
+              selected={form.formatText === format.text}
+              title={format.name}
+              desc={format.desc}
+              onClick={() => setForm({ ...form, formatText: format.text })}
+            />
+          ))}
           <label className="field">Format
             <input value={form.formatText} onChange={(e) => setForm({ ...form, formatText: e.target.value })} />
           </label>
+          {preview && (
+            <FormatRuleControls
+              format={preview}
+              allowance={allowance}
+              minDrives={minDrives}
+              scrambleUseTeamSplit={scrambleUseTeamSplit}
+              onAllowance={(value) => applyCreateRules({ allowance: value, scrambleUseTeamSplit: preview.family === 'scramble' ? false : scrambleUseTeamSplit })}
+              onMinDrives={(value) => applyCreateRules({ minDrives: value })}
+              onScrambleMode={(useSplit) => applyCreateRules({ scrambleUseTeamSplit: useSplit, allowance: useSplit ? 100 : allowance })}
+            />
+          )}
+          {preview && (
+            <div className="stack preview">
+              <h3>How this round will score</h3>
+              <ul>
+                {preview.preview.map((line) => <li key={line}>{line}</li>)}
+              </ul>
+            </div>
+          )}
         </div>
         {message && <p className="error">{message}</p>}
-        <button className="btn" disabled={!selected.length} onClick={async () => {
+        <button className="btn" disabled={!selected.length || !preview} onClick={async () => {
           try {
             const payload = await api.startSocietyRound(code, {
               ...form,
+              ...formatPayload({
+                text: form.formatText,
+                preview,
+                allowance,
+                minDrives,
+                scrambleUseTeamSplit,
+              }),
+              blackoutAfterHole: form.blackoutAfterHole === 'off' ? 'off' : Number(form.blackoutAfterHole),
               memberIds: selected,
             });
+            rememberOrganiserUnlock(payload.round.code, { token: payload.round.organiserToken, pin: payload.round.pin });
             update({
               code: payload.round.code,
               organiserToken: payload.round.organiserToken,
               demoPin: payload.round.pin,
               societyCode: code,
+              societyAdminToken: session?.societyAdminToken || remembered?.token,
               groupId: null,
               playerId: null,
               roundId: payload.round.roundId || null,

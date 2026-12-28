@@ -1,7 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, clearSession, loadSession, saveSession } from './api.js';
+import CoursePicker from './CoursePicker.jsx';
 import { isTypingTarget, sessionForRoute, shouldSkipEventRefresh } from './eventRefresh.js';
+import {
+  DEFAULT_COURSE_ID,
+  FORMAT_CARDS,
+  formatPayload,
+  needsDriveControl,
+  roundSetupSnapshot,
+  setupIsDirty,
+  syncFormatText,
+} from './formatSetup.js';
+import FormatRuleControls from './FormatRuleControls.jsx';
+import { organiserUnlockFor, rememberOrganiserUnlock, societyUnlockFor } from './unlockStore.js';
 import {
   asArray,
   clampHole,
@@ -40,26 +52,10 @@ import {
   IconScorecard,
 } from './brand/Icons.jsx';
 
-const FORMAT_CARDS = [
-  { id: 'stableford-singles', name: 'Singles Stableford', text: 'Singles Stableford, 95% handicap', desc: 'Each player scores their own Stableford points.' },
-  { id: 'betterball', name: 'Fourball betterball', text: 'Fourball betterball Stableford, 85% handicap, best 1 counts', desc: 'Best Stableford score in the fourball counts.' },
-  { id: 'pairs-betterball', name: 'Pairs betterball Stableford', text: 'Pairs betterball Stableford, 4BBB, A&B vs C&D, 85% handicap', desc: 'Pairs play their own ball; the better Stableford score counts on every hole.' },
-  { id: 'best-two', name: 'Fourball best 2 Stableford', text: 'Fourball best 2 Stableford, 85% handicap, best two scores count', desc: 'Fourball team play; the best two Stableford scores count on every hole.' },
-  { id: 'shambles', name: 'Fourball Shambles', text: '4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count', desc: 'Pick a drive, then best two Stableford scores count.' },
-  { id: 'shambles-par3', name: 'Shambles and par 3s', text: '4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count, all 4 on par 3s', desc: 'Best two count, and all four count on par 3s.' },
-  { id: 'vegas', name: 'Vegas pairs', text: 'Vegas pairs, A&B vs C&D, birdie flip, lowest total wins', desc: 'A and B versus C and D. Lowest total wins.' },
-  { id: 'scramble', name: 'Texas Scramble', text: 'Texas scramble 4-ball, 25/20/15/10 team handicap, 3 drives each', desc: 'One team ball, with a shared team handicap.' },
-  { id: 'waltz', name: 'Waltz 1-2-3', text: 'Waltz cha-cha-cha 1-2-3, 4-ball Stableford, 85% handicap', desc: 'One, then two, then three scores count.' },
-  { id: 'yellow-ball', name: 'Yellow ball', text: 'Yellow ball, rotating player counts double Stableford plus best 1 other', desc: 'The Yellow ball score counts double each hole.' },
-  { id: 'multiplier', name: 'Multiplier', text: 'Multiplier, multiply best 2 Stableford scores on each hole', desc: 'Best two Stableford scores are multiplied.' },
-  { id: 'sixes', name: 'Sixes', text: '6-6-6 sixes, rotating pairs every 6 holes', desc: 'Pairs change every six holes.' },
-  { id: 'medal', name: 'Strokeplay', text: 'Strokeplay medal, 95% handicap, lowest net wins', desc: 'Lowest net score wins.' },
-];
-
 function useSession() {
   const [session, setSession] = useState(() => loadSession());
   const update = (next) => {
-    const merged = { ...(session || {}), ...next };
+    const merged = { ...(loadSession() || {}), ...next };
     saveSession(merged);
     setSession(merged);
   };
@@ -118,210 +114,6 @@ function OptionCard({ selected, title, desc, onClick }) {
         {desc && <span className="desc">{desc}</span>}
       </span>
     </button>
-  );
-}
-
-const ALLOWANCE_PRESETS = [100, 95, 90, 85, 80, 75];
-const DRIVE_PRESETS = [0, 2, 3, 4, 5];
-
-function clampAllowanceValue(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(100, Math.round(n)));
-}
-
-function clampDriveValue(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(18, Math.round(n)));
-}
-
-function needsDriveControl(format) {
-  return format?.family === 'shambles' || format?.family === 'scramble';
-}
-
-function syncFormatText(text, { allowance, minDrives, scrambleUseTeamSplit, family }) {
-  let next = String(text || '').trim();
-  if (family === 'scramble' && scrambleUseTeamSplit) {
-    next = next.replace(/,?\s*\d{1,3}\s*%\s*(handicap)?/gi, '');
-    if (!/25\s*\/\s*20\s*\/\s*15\s*\/\s*10/.test(next) && !/35\s*\/\s*15/.test(next) && !/30\s*\/\s*20\s*\/\s*10/.test(next)) {
-      next = `${next.replace(/[,\s]+$/, '')}, 25/20/15/10 team handicap`;
-    }
-  } else if (allowance != null) {
-    if (/\d{1,3}\s*%/.test(next)) next = next.replace(/\d{1,3}\s*%/, `${allowance}%`);
-    else next = `${next.replace(/[,\s]+$/, '')}, ${allowance}% handicap`;
-  }
-
-  if (family === 'shambles' || family === 'scramble') {
-    if (Number(minDrives) === 0) {
-      if (/\d+\s*drives?( each)?/i.test(next)) next = next.replace(/\d+\s*drives?( each)?/i, 'no minimum drives');
-      else if (!/no minimum drives/i.test(next)) next = `${next.replace(/[,\s]+$/, '')}, no minimum drives`;
-    } else if (minDrives != null) {
-      if (/\d+\s*drives?/i.test(next)) next = next.replace(/\d+\s*drives?/i, `${minDrives} drives`);
-      else if (/no minimum drives/i.test(next)) next = next.replace(/no minimum drives/i, `${minDrives} drives each`);
-      else next = `${next.replace(/[,\s]+$/, '')}, ${minDrives} drives each`;
-    }
-  }
-
-  return next.replace(/\s+,/g, ',').replace(/,{2,}/g, ',').replace(/^,\s*/, '').trim();
-}
-
-function FormatRuleControls({
-  format,
-  allowance,
-  minDrives,
-  scrambleUseTeamSplit,
-  onAllowance,
-  onMinDrives,
-  onScrambleMode,
-}) {
-  const isScramble = format?.family === 'scramble';
-  const showDrives = needsDriveControl(format);
-  const flatSelected = !isScramble || scrambleUseTeamSplit === false;
-
-  return (
-    <div className="rule-controls">
-      <div className="stack">
-        <h3>Handicap allowance</h3>
-        <p className="muted">Set the percentage used for Playing Handicap on this round.</p>
-        {isScramble && (
-          <div className="pill-row">
-            <button
-              type="button"
-              className={`chip ${scrambleUseTeamSplit !== false ? 'active' : ''}`}
-              onClick={() => onScrambleMode(true)}
-            >
-              WHS team split
-            </button>
-            <button
-              type="button"
-              className={`chip ${scrambleUseTeamSplit === false ? 'active' : ''}`}
-              onClick={() => onScrambleMode(false)}
-            >
-              Flat allowance
-            </button>
-          </div>
-        )}
-        {flatSelected && (
-          <>
-            <div className="pill-row">
-              {ALLOWANCE_PRESETS.map((pct) => (
-                <button
-                  key={pct}
-                  type="button"
-                  className={`chip ${Number(allowance) === pct ? 'active' : ''}`}
-                  onClick={() => onAllowance(pct)}
-                >
-                  {pct}%
-                </button>
-              ))}
-            </div>
-            <div className="stepper">
-              <button type="button" className="pm-btn" onClick={() => onAllowance(clampAllowanceValue(Number(allowance) - 1))} aria-label="Lower handicap allowance">
-                <IconMinus />
-              </button>
-              <label className="stepper-value">
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={allowance}
-                  onChange={(e) => onAllowance(clampAllowanceValue(e.target.value))}
-                  aria-label="Handicap allowance percent"
-                />
-              </label>
-              <button type="button" className="pm-btn" onClick={() => onAllowance(clampAllowanceValue(Number(allowance) + 1))} aria-label="Raise handicap allowance">
-                <IconPlus />
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-
-      {showDrives && (
-        <div className="stack">
-          <h3>Drives per player</h3>
-          <p className="muted">Minimum drives each player must use. Off means no quota.</p>
-          <div className="pill-row">
-            {DRIVE_PRESETS.map((count) => (
-              <button
-                key={count}
-                type="button"
-                className={`chip ${Number(minDrives) === count ? 'active' : ''}`}
-                onClick={() => onMinDrives(count)}
-              >
-                {count === 0 ? 'Off' : count}
-              </button>
-            ))}
-          </div>
-          <div className="stepper">
-            <button type="button" className="pm-btn" onClick={() => onMinDrives(clampDriveValue(Number(minDrives) - 1))} aria-label="Lower drives per player">
-              <IconMinus />
-            </button>
-            <label className="stepper-value">
-              <input
-                type="number"
-                min="0"
-                max="18"
-                value={minDrives}
-                onChange={(e) => onMinDrives(clampDriveValue(e.target.value))}
-                aria-label="Drives per player"
-              />
-            </label>
-            <button type="button" className="pm-btn" onClick={() => onMinDrives(clampDriveValue(Number(minDrives) + 1))} aria-label="Raise drives per player">
-              <IconPlus />
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function courseMatchesQuery(course, query) {
-  const needle = String(query || '').trim().toLowerCase();
-  if (!needle) return true;
-  return [course?.name, course?.location, ...(course?.aliases || [])]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-    .includes(needle);
-}
-
-function CoursePicker({ courses, value, onChange, label = 'Course' }) {
-  const [query, setQuery] = useState('');
-  const filtered = courses.filter((course) => courseMatchesQuery(course, query));
-  const selectedVisible = filtered.some((course) => course.id === value);
-  const selectValue = selectedVisible ? value : (filtered[0]?.id || '');
-
-  const updateQuery = (nextQuery) => {
-    setQuery(nextQuery);
-    const nextFiltered = courses.filter((course) => courseMatchesQuery(course, nextQuery));
-    if (nextFiltered.length && !nextFiltered.some((course) => course.id === value)) {
-      onChange(nextFiltered[0].id);
-    }
-  };
-
-  return (
-    <div className="stack">
-      <label className="field">Find a course
-        <input
-          value={query}
-          onChange={(e) => updateQuery(e.target.value)}
-          placeholder="Search Minthis, Paphos or a club name"
-        />
-      </label>
-      <label className="field">{label}
-        <select value={selectValue} onChange={(e) => onChange(e.target.value)} disabled={!filtered.length}>
-          {filtered.map((course) => (
-            <option key={course.id} value={course.id}>
-              {course.location ? `${course.name} · ${course.location}` : course.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {!filtered.length && <p className="muted">No course matches that search.</p>}
-    </div>
   );
 }
 
@@ -433,7 +225,14 @@ function StartRoundPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [courses, setCourses] = useState([]);
-  const [create, setCreate] = useState({ name: '', kind: 'day', pin: '', courseId: 'belfry-brabazon', teeId: 'yellow' });
+  const [create, setCreate] = useState({
+    name: '',
+    kind: 'day',
+    pin: '',
+    courseId: DEFAULT_COURSE_ID,
+    teeId: 'yellow-men',
+    blackoutAfterHole: 15,
+  });
   const [formatText, setFormatText] = useState(FORMAT_CARDS.find((f) => f.id === 'shambles')?.text || '');
   const [preview, setPreview] = useState(null);
   const [allowance, setAllowance] = useState(85);
@@ -444,11 +243,11 @@ function StartRoundPage() {
   useEffect(() => {
     api.courses().then((d) => {
       setCourses(d.courses);
-      const course = d.courses.find((item) => item.id === 'belfry-brabazon') || d.courses[0];
+      const course = d.courses.find((item) => item.id === DEFAULT_COURSE_ID) || d.courses[0];
       if (course) {
         setCreate((current) => ({
           ...current,
-          courseId: current.courseId || course.id,
+          courseId: d.courses.some((item) => item.id === current.courseId) ? current.courseId : course.id,
           teeId: current.teeId && (course.tees || []).some((tee) => tee.id === current.teeId)
             ? current.teeId
             : defaultTeeId(course),
@@ -507,8 +306,10 @@ function StartRoundPage() {
         handicapAllowance: preview?.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
         minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : (preview?.minDrives ?? 0),
         scrambleUseTeamSplit: preview?.family === 'scramble' ? scrambleUseTeamSplit : false,
+        blackoutAfterHole: create.blackoutAfterHole === 'off' ? 'off' : Number(create.blackoutAfterHole),
         rounds: create.kind === 'trip' ? 2 : 1,
       });
+      rememberOrganiserUnlock(created.code, { token: created.organiserToken, pin: created.pin });
       update({
         code: created.code,
         organiserToken: created.organiserToken,
@@ -569,6 +370,15 @@ function StartRoundPage() {
           value={create.teeId || defaultTeeId(courses.find((course) => course.id === create.courseId))}
           onChange={(teeId) => setCreate({ ...create, teeId })}
         />
+        <label className="field">Closing-holes blackout
+          <select
+            value={create.blackoutAfterHole ?? 'off'}
+            onChange={(e) => setCreate({ ...create, blackoutAfterHole: e.target.value === 'off' ? 'off' : Number(e.target.value) })}
+          >
+            <option value="off">Off</option>
+            {[12, 13, 14, 15, 16].map((n) => <option key={n} value={n}>After hole {n}</option>)}
+          </select>
+        </label>
         <label className="field">Organiser PIN
           <input value={create.pin} onChange={(e) => setCreate({ ...create, pin: e.target.value })} placeholder="Optional 4 digits" />
         </label>
@@ -1425,11 +1235,26 @@ function OrganiserPage() {
   const [allowance, setAllowance] = useState(95);
   const [minDrives, setMinDrives] = useState(0);
   const [scrambleUseTeamSplit, setScrambleUseTeamSplit] = useState(true);
+  const [courseId, setCourseId] = useState(DEFAULT_COURSE_ID);
+  const [teeId, setTeeId] = useState('yellow-men');
+  const [blackoutAfterHole, setBlackoutAfterHole] = useState(15);
   const [quick, setQuick] = useState([]);
   const [courses, setCourses] = useState([]);
   const [playerForm, setPlayerForm] = useState({ name: '', handicapIndex: 18, isGhost: false, ghostRule: 'net_par' });
   const [message, setMessage] = useState('');
-  const unlocked = Boolean(session?.organiserToken);
+  const [busy, setBusy] = useState(false);
+  const dirtyRef = useRef(false);
+  const userEditedFormat = useRef(false);
+  const autoUnlockTried = useRef('');
+  const remembered = organiserUnlockFor(code);
+  const unlocked = Boolean(
+    (session?.organiserToken && String(session.code || '').toUpperCase() === String(code || '').toUpperCase())
+    || remembered?.token,
+  );
+
+  const markDirty = () => {
+    dirtyRef.current = true;
+  };
 
   const applyPreview = (format) => {
     setPreview(format);
@@ -1438,26 +1263,90 @@ function OrganiserPage() {
     setScrambleUseTeamSplit(format.family === 'scramble' ? format.scrambleUseTeamSplit !== false : true);
   };
 
+  const syncDraftFromServer = (payload) => {
+    const snapshot = roundSetupSnapshot(payload);
+    if (!snapshot) return;
+    setText(snapshot.formatText);
+    setCourseId(snapshot.courseId);
+    setTeeId(snapshot.teeId);
+    setBlackoutAfterHole(snapshot.blackoutAfterHole ?? 'off');
+    setAllowance(snapshot.allowance);
+    setMinDrives(snapshot.minDrives);
+    setScrambleUseTeamSplit(snapshot.scrambleUseTeamSplit);
+    if (payload.round?.format) setPreview(payload.round.format);
+    userEditedFormat.current = false;
+  };
+
+  const currentDraft = () => ({
+    courseId,
+    teeId,
+    formatText: text,
+    allowance,
+    minDrives,
+    scrambleUseTeamSplit,
+    blackoutAfterHole,
+  });
+
+  const setupBody = () => ({
+    roundId: data.round.id,
+    courseId,
+    teeId,
+    blackoutAfterHole: blackoutAfterHole === 'off' ? 'off' : Number(blackoutAfterHole),
+    ...formatPayload({ text, preview, allowance, minDrives, scrambleUseTeamSplit }),
+  });
+
   useEffect(() => {
     api.quickFormats().then((d) => setQuick(d.formats)).catch(() => {});
     api.courses().then((d) => setCourses(d.courses)).catch(() => {});
   }, []);
 
   useEffect(() => {
+    if (remembered?.token && String(session?.code || '').toUpperCase() !== String(code || '').toUpperCase()) {
+      update({ code, organiserToken: remembered.token, demoPin: remembered.pin || session?.demoPin });
+    } else if (remembered?.token && !session?.organiserToken) {
+      update({ code, organiserToken: remembered.token, demoPin: remembered.pin || session?.demoPin });
+    }
+  }, [code, remembered?.token]);
+
+  useEffect(() => {
+    if (unlocked || !data?.event) return undefined;
+    const societyPin = data.event.societyCode ? societyUnlockFor(data.event.societyCode)?.pin : null;
+    const pinToTry = remembered?.pin || societyPin || (session?.demoPin && session?.code === code ? session.demoPin : '');
+    if (!pinToTry || autoUnlockTried.current === `${code}:${pinToTry}`) return undefined;
+    autoUnlockTried.current = `${code}:${pinToTry}`;
+    api.unlockOrganiser(code, pinToTry).then((res) => {
+      rememberOrganiserUnlock(code, { token: res.organiserToken, pin: pinToTry });
+      update({ code, organiserToken: res.organiserToken, demoPin: pinToTry });
+      refresh();
+    }).catch(() => {});
+    return undefined;
+  }, [unlocked, data?.event?.societyCode, code]);
+
+  useEffect(() => {
     if (!data?.round) return;
-    setText(data.round.formatText || '');
-    if (data.round.format) applyPreview(data.round.format);
-  }, [data?.round?.id]);
+    if (dirtyRef.current) return;
+    syncDraftFromServer(data);
+  }, [data?.round?.id, data?.round?.courseId, data?.round?.teeId, data?.round?.formatText, data?.event?.blackoutAfterHole, data?.round?.handicapAllowance, data?.round?.minDrivesPerPlayer]);
 
   useEffect(() => {
     if (!text) return undefined;
     const t = setTimeout(() => {
-      api.parseFormat(text).then((d) => applyPreview(d.format)).catch(() => {});
+      const fromCard = FORMAT_CARDS.some((format) => format.text === text);
+      api.parseFormat(text, fromCard ? {} : {
+        handicapAllowance: preview?.family === 'scramble' && scrambleUseTeamSplit ? undefined : allowance,
+        minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : undefined,
+        scrambleUseTeamSplit: preview?.family === 'scramble' ? scrambleUseTeamSplit : undefined,
+      }).then((d) => {
+        if (userEditedFormat.current) applyPreview(d.format);
+        else setPreview(d.format);
+      }).catch(() => {});
     }, 200);
     return () => clearTimeout(t);
   }, [text]);
 
   const applyOrganiserRules = async (next) => {
+    markDirty();
+    userEditedFormat.current = true;
     const family = preview?.family;
     const nextAllowance = next.allowance ?? allowance;
     const nextDrives = next.minDrives ?? minDrives;
@@ -1477,13 +1366,22 @@ function OrganiserPage() {
       minDrivesPerPlayer: needsDriveControl(preview) ? nextDrives : undefined,
       scrambleUseTeamSplit: family === 'scramble' ? nextSplit : undefined,
     });
-    applyPreview(parsed.format);
+    setPreview(parsed.format);
   };
 
-  const unlock = async () => {
+  const saveRoundSetup = async () => {
+    const payload = await api.setup(code, setupBody());
+    dirtyRef.current = false;
+    setData(payload);
+    syncDraftFromServer(payload);
+    return payload;
+  };
+
+  const unlock = async (pinValue = pin) => {
     try {
-      const res = await api.unlockOrganiser(code, pin);
-      update({ code, organiserToken: res.organiserToken });
+      const res = await api.unlockOrganiser(code, pinValue);
+      rememberOrganiserUnlock(code, { token: res.organiserToken, pin: pinValue });
+      update({ code, organiserToken: res.organiserToken, demoPin: pinValue });
       setMessage('Organiser tools unlocked.');
       refresh();
     } catch (err) {
@@ -1492,6 +1390,9 @@ function OrganiserPage() {
   };
 
   if (!data) return <Shell wide><div className="page"><p>Loading Organiser</p></div></Shell>;
+
+  const selectedCourse = courses.find((course) => course.id === courseId) || data.course;
+  const dirty = setupIsDirty(currentDraft(), roundSetupSnapshot(data));
 
   return (
     <Shell wide>
@@ -1504,7 +1405,7 @@ function OrganiserPage() {
             <h3>Enter the Organiser PIN</h3>
             {session?.demoPin && <p className="muted">Demo PIN {session.demoPin}</p>}
             <input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="PIN" />
-            <button className="btn" onClick={unlock}>Unlock</button>
+            <button className="btn" onClick={() => unlock()}>Unlock</button>
             {message && <p>{message}</p>}
           </div>
         )}
@@ -1518,40 +1419,89 @@ function OrganiserPage() {
               </div>
               <p className="muted">
                 {data.round.status === 'setup'
-                  ? 'Set the format, course and fourballs now. Players can see their group, and scoring stays closed until you start.'
+                  ? 'Course, tee, format, allowance and blackout from round creation are already on this round. Adjust anything below, allocate fourballs, then start. Start the round saves any pending edits.'
                   : 'The round is live. You can still drop, substitute or move players without recreating the round.'}
               </p>
               <p>{data.courseTeeBanner || formatCourseTeeBanner(data.course, data.tee)}</p>
+              {dirty && <p className="muted">You have unsaved round settings. Save changes, or start the round to save them automatically.</p>}
               {data.round.status === 'setup' && (
-                <button className="btn" onClick={async () => {
+                <button className="btn" disabled={busy} onClick={async () => {
+                  setBusy(true);
                   try {
-                    setData(await api.startRound(code, data.round.id));
+                    setData(await api.startRound(code, data.round.id, setupBody()));
+                    dirtyRef.current = false;
                     setMessage('Round started. Players can enter scores.');
                   } catch (err) {
                     setMessage(err.message);
+                  } finally {
+                    setBusy(false);
                   }
-                }}>Start the round</button>
+                }}>{dirty ? 'Save and start the round' : 'Start the round'}</button>
               )}
             </div>
 
             <div className="card stack">
-              <h3>Weekly format feeder</h3>
-              <p className="muted">Type or paste the weekly format in plain English. Check the preview, then apply it.</p>
+              <h3>Round settings</h3>
+              <p className="muted">Set the course, tee, format, allowance and closing-holes blackout once. Save changes, or start the round and these settings are saved with it.</p>
+              <RoundSwitcher data={data} update={update} />
+              <CoursePicker
+                courses={courses}
+                currentCourse={data.course}
+                value={courseId}
+                onChange={(nextCourseId) => {
+                  markDirty();
+                  const course = courses.find((item) => item.id === nextCourseId) || data.course;
+                  setCourseId(nextCourseId);
+                  setTeeId(defaultTeeId(course));
+                }}
+              />
+              <TeePicker
+                tees={selectedCourse?.tees || []}
+                value={teeId}
+                onChange={(nextTeeId) => {
+                  markDirty();
+                  setTeeId(nextTeeId);
+                }}
+              />
+              <label className="field">Closing-holes blackout
+                <select
+                  value={blackoutAfterHole ?? 'off'}
+                  onChange={(e) => {
+                    markDirty();
+                    setBlackoutAfterHole(e.target.value === 'off' ? 'off' : Number(e.target.value));
+                  }}
+                >
+                  <option value="off">Off</option>
+                  {[12, 13, 14, 15, 16].map((n) => <option key={n} value={n}>After hole {n}</option>)}
+                </select>
+              </label>
               {FORMAT_CARDS.map((format) => (
                 <OptionCard
                   key={format.id}
                   selected={text === format.text}
                   title={format.name}
                   desc={format.desc}
-                  onClick={() => setText(format.text)}
+                  onClick={() => {
+                    markDirty();
+                    userEditedFormat.current = true;
+                    setText(format.text);
+                  }}
                 />
               ))}
               <div className="round-switch">
                 {quick.map((q) => (
-                  <button key={q.id} className={`chip ${text === q.text ? 'active' : ''}`} onClick={() => setText(q.text)}>{q.label}</button>
+                  <button key={q.id} className={`chip ${text === q.text ? 'active' : ''}`} onClick={() => { markDirty(); userEditedFormat.current = true; setText(q.text); }}>{q.label}</button>
                 ))}
               </div>
-              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count, all 4 on par 3s" />
+              <textarea
+                value={text}
+                onChange={(e) => {
+                  markDirty();
+                  userEditedFormat.current = true;
+                  setText(e.target.value);
+                }}
+                placeholder="4-ball shambles, 85% handicap, 3 drives each, best 2 stableford count, all 4 on par 3s"
+              />
               {preview && (
                 <FormatRuleControls
                   format={preview}
@@ -1569,25 +1519,22 @@ function OrganiserPage() {
                   <ul>
                     {preview.preview.map((line) => <li key={line}>{line}</li>)}
                   </ul>
-                  <button className="btn" onClick={async () => {
-                    const payload = await api.applyFormat(code, {
-                      text,
-                      roundId: data.round.id,
-                      handicapAllowance: preview.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
-                      minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : 0,
-                      scrambleUseTeamSplit: preview.family === 'scramble' ? scrambleUseTeamSplit : false,
-                    });
-                    setData(payload);
-                    setMessage('Format applied. Handicaps recalculated.');
-                  }}>Confirm and apply</button>
+                  <button className="btn" disabled={busy} onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await saveRoundSetup();
+                      setMessage('Round settings saved. Handicaps recalculated.');
+                    } catch (err) {
+                      setMessage(err.message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}>Save changes</button>
                   <button className="btn ghost" onClick={async () => {
                     await api.savePreset(code, {
                       name: preview.name,
-                      text,
+                      ...formatPayload({ text, preview, allowance, minDrives, scrambleUseTeamSplit }),
                       format: preview,
-                      handicapAllowance: preview.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
-                      minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : 0,
-                      scrambleUseTeamSplit: preview.family === 'scramble' ? scrambleUseTeamSplit : false,
                     });
                     setMessage('Saved as a society preset.');
                   }}>Save preset</button>
@@ -1595,39 +1542,9 @@ function OrganiserPage() {
               )}
               {!!data.presets?.length && (
                 <div className="stack">
-                  {data.presets.map((p) => <OptionCard key={p.id} selected={false} title={p.name} onClick={() => setText(p.formatText)} />)}
+                  {data.presets.map((p) => <OptionCard key={p.id} selected={false} title={p.name} onClick={() => { markDirty(); userEditedFormat.current = true; setText(p.formatText); }} />)}
                 </div>
               )}
-            </div>
-
-            <div className="card stack">
-              <h3>Course, tee and blackout</h3>
-              <RoundSwitcher data={data} update={update} />
-              <CoursePicker
-                courses={courses}
-                value={data.round.courseId}
-                onChange={async (courseId) => {
-                  const course = courses.find((item) => item.id === courseId);
-                  setData(await api.setup(code, { courseId, teeId: defaultTeeId(course), roundId: data.round.id }));
-                }}
-              />
-              <TeePicker
-                tees={data.course?.tees || []}
-                value={data.round.teeId}
-                onChange={async (teeId) => {
-                  setData(await api.setup(code, { teeId, roundId: data.round.id }));
-                  setMessage('Tee updated. Handicaps recalculated from that tee’s Slope, Course Rating and Par.');
-                }}
-              />
-              <label className="field">Closing-holes blackout
-                <select
-                  value={data.event.blackoutAfterHole ?? 'off'}
-                  onChange={async (e) => setData(await api.setup(code, { blackoutAfterHole: e.target.value === 'off' ? 'off' : Number(e.target.value) }))}
-                >
-                  <option value="off">Off</option>
-                  {[12, 13, 14, 15, 16].map((n) => <option key={n} value={n}>After hole {n}</option>)}
-                </select>
-              </label>
               <button className="btn" onClick={async () => {
                 try {
                   setData(await api.reveal(code, pin || session.demoPin));
@@ -1674,21 +1591,11 @@ function OrganiserPage() {
               ))}
             </div>
 
-            <div className="card stack">
-              <h3>Custom course and slope</h3>
-              <CustomCourseForm onSaved={async () => {
-                const list = await api.courses();
-                setCourses(list.courses);
-                setMessage('Course saved.');
-              }} />
-            </div>
-
             {data.event.kind === 'trip' && (
               <button className="btn" onClick={async () => setData(await api.addRound(code, {
-                formatText: text,
-                handicapAllowance: preview?.family === 'scramble' && scrambleUseTeamSplit ? 100 : allowance,
-                minDrivesPerPlayer: needsDriveControl(preview) ? minDrives : 0,
-                scrambleUseTeamSplit: preview?.family === 'scramble' ? scrambleUseTeamSplit : false,
+                courseId,
+                teeId,
+                ...formatPayload({ text, preview, allowance, minDrives, scrambleUseTeamSplit }),
               }))}>Add a trip round</button>
             )}
             {message && <p className="success">{message}</p>}
@@ -1696,37 +1603,6 @@ function OrganiserPage() {
         )}
       </div>
     </Shell>
-  );
-}
-
-function CustomCourseForm({ onSaved }) {
-  const [name, setName] = useState('');
-  const [slope, setSlope] = useState(130);
-  const [cr, setCr] = useState(71.2);
-  const [par, setPar] = useState(72);
-  return (
-    <div className="stack">
-      <input placeholder="Course name" value={name} onChange={(e) => setName(e.target.value)} />
-      <div className="row">
-        <input type="number" value={slope} onChange={(e) => setSlope(e.target.value)} placeholder="Slope" />
-        <input type="number" value={cr} onChange={(e) => setCr(e.target.value)} placeholder="CR" />
-        <input type="number" value={par} onChange={(e) => setPar(e.target.value)} placeholder="Par" />
-      </div>
-      <button className="btn" onClick={async () => {
-        const sis = [7, 11, 3, 15, 1, 13, 9, 17, 5, 8, 12, 4, 16, 2, 14, 10, 18, 6];
-        const holes = sis.map((strokeIndex, i) => ({ number: i + 1, par: i % 6 === 2 ? 3 : i % 6 === 3 ? 5 : 4, strokeIndex }));
-        await api.saveCourse({
-          name,
-          location: 'Custom',
-          tees: [
-            { id: 'white', name: 'White / Championship', colour: 'white', slopeRating: Number(slope) + 5, courseRating: Number(cr) + 1.5, par: Number(par), holes },
-            { id: 'yellow', name: 'Yellow / Medal', colour: 'yellow', slopeRating: Number(slope), courseRating: Number(cr), par: Number(par), holes },
-            { id: 'red', name: 'Red / Forward', colour: 'red', slopeRating: Math.max(55, Number(slope) - 5), courseRating: Number(cr) + 0.8, par: Number(par), holes },
-          ],
-        });
-        onSaved();
-      }}>Save custom course</button>
-    </div>
   );
 }
 

@@ -61,6 +61,7 @@ function buildCourse(spec) {
     id: spec.id,
     name: spec.name,
     location: spec.location,
+    country: 'Cyprus',
     aliases: spec.aliases,
     holesCount: spec.holes,
     par: spec.par,

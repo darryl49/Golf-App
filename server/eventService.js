@@ -4,6 +4,7 @@ import {
   findTee,
   formatCourseTeeBanner,
   formatTeeSummary,
+  isSelectableCourse,
   normalizeTee,
   teeShortName,
 } from './data/courses.js';
@@ -14,9 +15,9 @@ import {
   shotMap,
 } from './scoring/handicap.js';
 import { attachTeamHandicaps, publicLeaderboard, scoreInFourballPairs, scoreRound, scoreSideCompetition } from './scoring/engine.js';
-import { applyFormatOverrides, defaultFormat } from './scoring/parser.js';
+import { applyFormatOverrides, defaultFormat, formatFromRequest } from './scoring/parser.js';
 import { groupScoreMap, hydrateGroupPairs, isPairFormat, resolveRoundStatus, rosterForEvent } from './groupService.js';
-import { loadRoundPlayerTees, loadRoundPlayingOverrides } from './handicapService.js';
+import { clearInvalidRoundPlayerTees, loadRoundPlayerTees, loadRoundPlayingOverrides } from './handicapService.js';
 import { canSelectPairs } from './pairs.js';
 import { isSideCompOn, sideCompFromLegacy, sideCompLabel } from './sideComp.js';
 
@@ -30,14 +31,24 @@ function courseFromRow(row) {
     aliases: parseJson(row.aliases_json, []),
     par: row.par ?? null,
     distanceUnit: row.distance_unit || null,
+    country: String(row.location || '').toLowerCase().includes('cyprus') ? 'Cyprus' : null,
     tees: parseJson(row.tees_json, []).map((tee) => normalizeTee(tee)),
   };
 }
 
-export function listCourses(db, query = '') {
+export function listCourses(db, query = '', { selectable = false } = {}) {
   return db.prepare('SELECT * FROM courses ORDER BY custom ASC, name ASC').all()
     .map(courseFromRow)
+    .filter((course) => !selectable || isSelectableCourse(course))
     .filter((course) => courseMatchesQuery(course, query));
+}
+
+const SELECTABLE_COURSE_ORDER = ['secret-valley', 'elea-estate', 'aphrodite-hills', 'minthis'];
+
+export function listSelectableCourses(db, query = '') {
+  return listCourses(db, query, { selectable: true }).sort((a, b) => (
+    SELECTABLE_COURSE_ORDER.indexOf(a.id) - SELECTABLE_COURSE_ORDER.indexOf(b.id)
+  ));
 }
 
 export function getCourse(db, courseId) {
@@ -144,6 +155,51 @@ export function persistRoundFormat(db, roundId, eventId, format) {
     roundId,
     eventId,
   );
+}
+
+function setupHasFormat(body = {}) {
+  return Boolean(
+    body.formatText
+    || body.text
+    || body.format
+    || body.handicapAllowance != null
+    || body.allowancePercent != null
+    || body.minDrivesPerPlayer != null
+    || body.minDrives != null
+    || body.scrambleUseTeamSplit != null,
+  );
+}
+
+export function applyRoundSetup(db, event, body = {}) {
+  const roundId = body.roundId || event.current_round_id;
+
+  if (body.blackoutAfterHole !== undefined) {
+    const value = body.blackoutAfterHole === null || body.blackoutAfterHole === 'off'
+      ? null
+      : Number(body.blackoutAfterHole);
+    db.prepare('UPDATE events SET blackout_after_hole = ?, revealed = 0 WHERE id = ?').run(value, event.id);
+  }
+  if (body.currentRoundId) {
+    db.prepare('UPDATE events SET current_round_id = ? WHERE id = ?').run(body.currentRoundId, event.id);
+  }
+  if (body.courseId || body.teeId) {
+    const round = getRound(db, roundId);
+    const courseId = body.courseId || round.course_id;
+    const course = getCourse(db, courseId);
+    const requestedTeeId = body.teeId || (body.courseId ? defaultTeeId(course) : round.tee_id);
+    const teeId = findTee(course, requestedTeeId)?.id || defaultTeeId(course);
+    db.prepare('UPDATE rounds SET course_id = ?, tee_id = ? WHERE id = ?')
+      .run(courseId, teeId, roundId);
+    if (body.courseId) clearInvalidRoundPlayerTees(db, roundId, course);
+  }
+  if (body.name) {
+    db.prepare('UPDATE events SET name = ? WHERE id = ?').run(String(body.name), event.id);
+  }
+  if (setupHasFormat(body)) {
+    persistRoundFormat(db, roundId, event.id, formatFromRequest(body));
+  }
+
+  return roundId;
 }
 
 function publicTee(tee) {

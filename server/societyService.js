@@ -622,7 +622,7 @@ export function createSocietyRound(db, society, body = {}) {
   const courseId = body.courseId || 'secret-valley';
   const course = getCourse(db, courseId);
   const teeId = findTee(course, body.teeId || defaultTeeId(course))?.id || defaultTeeId(course);
-  const format = body.formatText || body.format || body.handicapAllowance != null
+  const format = body.formatText || body.format || body.handicapAllowance != null || body.minDrivesPerPlayer != null
     ? formatFromRequest(body)
     : defaultFormat();
   const organiserFields = roundOrganiserFields(format);
@@ -644,7 +644,11 @@ export function createSocietyRound(db, society, body = {}) {
       roundName,
       society.admin_pin,
       organiserToken,
-      body.blackoutAfterHole ?? 15,
+      body.blackoutAfterHole === undefined
+        ? 15
+        : (body.blackoutAfterHole === null || body.blackoutAfterHole === 'off' || body.blackoutAfterHole === ''
+          ? null
+          : Number(body.blackoutAfterHole)),
       roundId,
       `${playedOn}T08:00:00.000Z`,
       society.id,
